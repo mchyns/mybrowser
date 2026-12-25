@@ -1,12 +1,12 @@
 # MyBrowser
 
-**[Download MyBrowser v0.1.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/raw/main/dist/mybrowser-setup.exe)**
+**[Download MyBrowser v0.1.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** · [Lihat semua Releases](https://github.com/mchyns/mybrowser/releases/latest)
 
 Installer mandiri 1 file (~5,9 MB) tanpa perlu Admin/UAC.
 
 ## Cara Install (untuk Windows 10/11)
 
-1. Klik tombol/link **[Download MyBrowser (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/raw/main/dist/mybrowser-setup.exe)** di atas.
+1. Klik tombol/link **[Download MyBrowser (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** di atas (atau buka halaman [Releases](https://github.com/mchyns/mybrowser/releases/latest)).
 2. Jalankan `mybrowser-setup.exe` lalu klik **Yes** pada dialog konfirmasi.
    - Bila Windows SmartScreen menampilkan peringatan karena file hasil build lokal belum di-code-sign, pilih **More info -> Run anyway**.
    - MyBrowser membutuhkan **Microsoft Edge WebView2 Runtime** (sudah bawaan di mayoritas Windows 10/11; installer otomatis mengecek dan mengarahkan ke halaman resmi Microsoft bila belum ada).

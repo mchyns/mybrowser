@@ -1,0 +1,66 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (contoh: v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve tag and verify installer
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          test -f dist/mybrowser-setup.exe
+          ls -lh dist/mybrowser-setup.exe
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat <<'EOF' > release-notes.md
+          ## MyBrowser untuk Windows (10/11)
+
+          Installer mandiri 1 file (`mybrowser-setup.exe`, ~5,9 MB) tanpa perlu Admin/UAC.
+
+          ### Cara Install
+          1. Unduh **`mybrowser-setup.exe`** pada bagian **Assets** di bawah.
+          2. Jalankan file tersebut lalu klik **Yes**.
+             - Jika muncul peringatan Windows SmartScreen (karena build lokal belum di-code-sign), pilih **More info -> Run anyway**.
+             - Memerlukan **Microsoft Edge WebView2 Runtime** (otomatis dicek oleh installer).
+
+          ### Fitur Utama
+          - Rust + WebView2 cepat & ringan (standby tab baru instan + mode hemat memori)
+          - **Perisai Privasi (Shields)**: blokir iklan & pelacak dengan 6 paket filter/scriptlet Brave/uBO/EasyList + pembersihan metadata iklan YouTube
+          - **Ekstensi MV3 & Chrome Web Store**: tombol puzzle ala Chrome/Brave (pin ke toolbar, popup ekstensi), tombol `+ Pasang` otomatis saat membuka Chrome Web Store, dukungan CRX2/CRX3 & update
+          - **Sidebar kanan global** di semua situs + tombol `+` **Tambahkan ke Sidebar**
+          - **Tab hover card** dengan penggunaan RAM asli per tab
+          - **DNS Aman (DoH)** (Default sistem, Cloudflare, Google, Quad9, AdGuard DNS, atau Kustom HTTPS)
+          - Tema Light/Dark/System tersinkronisasi ke situs web & pencarian default Google (pilihan Brave Search & DuckDuckGo tetap ada)
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/mybrowser-setup.exe --clobber
+            gh release edit "$TAG" --title "MyBrowser $TAG" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" dist/mybrowser-setup.exe \
+              --title "MyBrowser $TAG" \
+              --notes-file release-notes.md \
+              --latest
+          fi
