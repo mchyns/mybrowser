@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unduhan - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="downloads">
+    <div class="page-shell">
+      <nav class="page-nav" aria-label="Navigasi internal">
+        <a href="http://mybrowser.localhost/newtab" data-page-link="newtab">Tab Baru</a>
+        <a href="http://mybrowser.localhost/bookmarks" data-page-link="bookmarks">Bookmark</a>
+        <a href="http://mybrowser.localhost/history" data-page-link="history">Riwayat</a>
+        <a href="http://mybrowser.localhost/downloads" data-page-link="downloads" aria-current="page">Unduhan</a>
+        <a href="http://mybrowser.localhost/extensions" data-page-link="extensions">Ekstensi</a>
+        <a href="http://mybrowser.localhost/settings" data-page-link="settings">Pengaturan</a>
+      </nav>
+
+      <main class="page-main">
+        <header class="page-header">
+          <div>
+            <h1>Unduhan</h1>
+            <p class="muted">Daftar file yang diunduh disimpan ke folder Downloads pengguna.</p>
+          </div>
+          <button id="btn-clear-downloads" class="secondary-btn" type="button">Bersihkan daftar selesai</button>
+        </header>
+
+        <div id="downloads-list" class="record-list" aria-live="polite">
+          <div class="state-box">Memuat daftar unduhan...</div>
+        </div>
+      </main>
+    </div>
+
+    <script src="pages.js"></script>
+  </body>
+</html>

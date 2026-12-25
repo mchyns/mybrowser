@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ekstensi - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="extensions" class="ext-page-body">
+    <header class="ext-topbar">
+      <div class="ext-brand">
+        <img class="ext-brand-logo" src="logo.png" alt="MyBrowser" />
+        <h1 class="ext-brand-title">Ekstensi</h1>
+      </div>
+
+      <div class="ext-search-wrap">
+        <svg class="ext-search-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path d="M10.5 10.5l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <label for="ext-search" class="sr-only">Cari ekstensi terpasang</label>
+        <input
+          id="ext-search"
+          class="ext-search-input"
+          type="search"
+          placeholder="Cari ekstensi"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="ext-topbar-actions">
+        <button id="btn-ext-store-link-top" class="ext-pill-btn" type="button">
+          Web Store
+        </button>
+      </div>
+    </header>
+
+    <div class="ext-subbar">
+      <button id="btn-install-ext" class="ext-pill-btn" type="button">
+        Muat unpacked
+      </button>
+      <button id="btn-update-exts" class="ext-pill-btn" type="button">
+        Perbarui
+      </button>
+      <button id="btn-focus-store" class="ext-pill-btn ext-pill-accent" type="button">
+        Pasang dari Web Store
+      </button>
+    </div>
+
+    <div class="ext-layout">
+      <aside class="ext-sidebar" aria-label="Menu ekstensi">
+        <nav class="ext-side-nav">
+          <a href="http://mybrowser.localhost/extensions" data-page-link="extensions" aria-current="page">Ekstensi saya</a>
+          <a href="http://mybrowser.localhost/newtab" data-page-link="newtab">Tab Baru</a>
+          <a href="http://mybrowser.localhost/bookmarks" data-page-link="bookmarks">Bookmark</a>
+          <a href="http://mybrowser.localhost/history" data-page-link="history">Riwayat</a>
+          <a href="http://mybrowser.localhost/downloads" data-page-link="downloads">Unduhan</a>
+          <a href="http://mybrowser.localhost/settings" data-page-link="settings">Pengaturan</a>
+        </nav>
+
+        <div class="ext-side-store">
+          <p class="muted">
+            Temukan ekstensi MV3 di
+            <a id="ext-store-side-link" class="ext-text-link" href="https://chromewebstore.google.com/">Chrome Web Store</a>.
+          </p>
+          <p class="muted ext-side-tip">
+            Saat membuka halaman ekstensi di Web Store, tombol <strong>Pasang</strong> juga muncul otomatis di toolbar atas.
+          </p>
+        </div>
+      </aside>
+
+      <main class="ext-main">
+        <p class="ext-store-banner">
+          Temukan ekstensi dan alat bantu di
+          <a id="ext-store-banner-link" class="ext-text-link" href="https://chromewebstore.google.com/">Chrome Web Store</a>
+        </p>
+
+        <form id="ext-store-form" class="ext-store-form" autocomplete="off">
+          <label for="ext-store-input" class="sr-only">URL atau ID ekstensi Chrome Web Store</label>
+          <input
+            id="ext-store-input"
+            class="ext-store-input"
+            type="text"
+            spellcheck="false"
+            placeholder="Tempel link Chrome Web Store atau ID 32 huruf (contoh: ddkjiahejlhfcafbddmgiahcphecmpfh)"
+          />
+          <button id="btn-install-store" class="primary-btn ext-store-submit" type="button">
+            Pasang
+          </button>
+        </form>
+
+        <p id="ext-feedback" class="ext-feedback muted" role="status" aria-live="polite"></p>
+
+        <div class="ext-section-head">
+          <h2>Semua Ekstensi</h2>
+          <span id="ext-count" class="ext-count-badge tabular">0</span>
+        </div>
+
+        <div id="extensions-list" class="ext-grid" aria-live="polite">
+          <div class="state-box ext-empty">Memuat daftar ekstensi...</div>
+        </div>
+
+        <section class="ext-compat-foot">
+          <p class="muted">
+            MyBrowser memakai API resmi WebView2 untuk memuat ekstensi MV3 pada profil browsing utama. Chrome UI dan halaman internal tetap terisolasi. Paket Chrome Web Store diunduh lokal, divalidasi (header CRX2/CRX3 + anti path-traversal), dan disimpan di folder data MyBrowser. Popup ikon ekstensi di toolbar dan ekstensi lama MV2 mungkin belum didukung penuh.
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <script src="pages.js"></script>
+  </body>
+</html>

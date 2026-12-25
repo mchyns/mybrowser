@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MyBrowser Chrome</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="chrome.css" />
+  </head>
+  <body>
+    <header class="chrome-root" role="banner">
+      <div class="tab-strip" role="tablist" aria-label="Tab browser">
+        <div id="tabs-container" class="tabs-container"></div>
+        <button
+          id="btn-new-tab"
+          class="icon-btn tab-add-btn"
+          type="button"
+          title="Tab baru (Ctrl+T)"
+          aria-label="Tab baru"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <nav class="toolbar" aria-label="Navigasi utama">
+        <div class="nav-group">
+          <button id="btn-back" class="icon-btn" type="button" title="Kembali (Alt+Left)" aria-label="Kembali">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10.5 3.4L5.9 8l4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button id="btn-forward" class="icon-btn" type="button" title="Maju (Alt+Right)" aria-label="Maju">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5.5 3.4L10.1 8l-4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button id="btn-reload" class="icon-btn" type="button" title="Muat ulang (Ctrl+R)" aria-label="Muat ulang">
+            <svg id="icon-reload" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M12.7 8a4.7 4.7 0 1 1-1.4-3.3M12.7 3.3v2.8H9.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <svg id="icon-stop" class="hidden" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4.6 4.6l6.8 6.8m0-6.8l-6.8 6.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="omnibox-form" class="omnibox" autocomplete="off" role="search">
+          <span id="site-badge" class="site-badge" title="Status koneksi">
+            <svg id="icon-lock" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4" />
+              <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <svg id="icon-warn" class="hidden" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.4l5.8 10.6H2.2L8 2.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+              <path d="M8 6.3v3.3M8 11.4v.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <img id="icon-internal" class="internal-brand-icon hidden" src="logo.png" alt="" aria-hidden="true" />
+          </span>
+          <label for="omnibox-input" class="sr-only">Alamat web atau kata kunci pencarian</label>
+          <input
+            id="omnibox-input"
+            class="omnibox-input"
+            type="text"
+            spellcheck="false"
+            placeholder="Cari atau masukkan alamat web"
+            aria-label="Alamat web atau pencarian"
+          />
+          <button
+            id="btn-bookmark"
+            class="inline-icon-btn"
+            type="button"
+            title="Bookmark halaman ini (Ctrl+D)"
+            aria-label="Simpan ke bookmark"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4.2 2.5h7.6a.7.7 0 0 1 .7.7v10.3L8 10.8l-4.5 2.7V3.2a.7.7 0 0 1 .7-.7z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </form>
+
+        <div class="action-group">
+          <button
+            id="btn-install-webstore"
+            class="webstore-install-btn hidden"
+            type="button"
+            title="Pasang ekstensi ini ke MyBrowser"
+            aria-label="Pasang ekstensi dari Chrome Web Store"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+            <span>Pasang</span>
+          </button>
+
+          <button
+            id="btn-shields"
+            class="shields-btn"
+            type="button"
+            title="Perisai Privasi (Shields)"
+            aria-label="Perisai Privasi"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 1.8L13.2 4v4c0 3.3-2.2 5.4-5.2 6.3C5 13.4 2.8 11.3 2.8 8V4L8 1.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              <path id="shield-check" d="M5.6 8.1l1.7 1.7 3.2-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span id="shields-count" class="shields-count tabular">0</span>
+          </button>
+
+          <div id="pinned-extensions" class="pinned-extensions" aria-label="Ekstensi disematkan"></div>
+
+          <button
+            id="btn-extensions"
+            class="icon-btn"
+            type="button"
+            title="Ekstensi"
+            aria-label="Ekstensi"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M10.5 4a2 2 0 1 1 4 0v1h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v3a1 1 0 0 1-1 1h-3v1a2 2 0 1 1-4 0v-1h-3a1 1 0 0 1-1-1v-3h-1a2 2 0 1 1 0-4h1V6a1 1 0 0 1 1-1h3V4z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            id="btn-downloads"
+            class="icon-btn badge-host"
+            type="button"
+            title="Unduhan (Ctrl+J)"
+            aria-label="Unduhan"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.8v7m0 0l-2.8-2.8M8 9.8l2.8-2.8M3.2 12.6h9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span id="download-badge" class="download-badge tabular hidden">0</span>
+          </button>
+
+          <button
+            id="btn-menu"
+            class="icon-btn"
+            type="button"
+            title="Menu MyBrowser"
+            aria-label="Menu"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="3.5" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="12.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
+      </nav>
+
+      <div id="bookmarks-bar" class="bookmarks-bar" aria-label="Bilah bookmark"></div>
+      <div id="load-bar" class="load-bar" aria-hidden="true"></div>
+    </header>
+
+    <script src="chrome.js"></script>
+  </body>
+</html>

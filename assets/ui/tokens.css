@@ -1,0 +1,124 @@
+/* Design tokens for MyBrowser (light and dark, default follows system).
+ * Palette: cool slate-neutral surfaces + deliberate cobalt blue accent derived
+ * from the user's glossy blue ribbon monogram logo.
+ * Typography: native Windows Segoe UI Variable Text for crisp local chrome.
+ */
+
+:root {
+  color-scheme: light;
+  --bg-chrome: #E6ECF5;
+  --bg-surface: #FFFFFF;
+  --bg-toolbar: #F7F9FC;
+  --bg-input: #ECF1F8;
+  --bg-hover: #DCE5F2;
+  --bg-active: #CFDCEF;
+  --bg-page: #F4F7FB;
+  --bg-private: #1F2437;
+
+  --text-primary: #172030;
+  --text-secondary: #4A566B;
+  --text-on-accent: #FFFFFF;
+
+  --border-subtle: #C9D4E4;
+  --border-strong: #6A7891;
+
+  --accent: #1D56D8;
+  --accent-hover: #1744AD;
+  --accent-soft: #E6EEFF;
+  --accent-glow: rgba(37, 99, 235, 0.14);
+  --focus-ring: #1D56D8;
+
+  --status-ok: #146C43;
+  --status-warn: #7A4F00;
+  --status-danger: #A8241C;
+
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --shadow-tab: 0 1px 4px rgba(15, 28, 56, 0.10), 0 0 0 1px var(--border-subtle);
+  --shadow-popover: 0 12px 32px rgba(15, 28, 56, 0.18), 0 0 0 1px var(--border-subtle);
+  --shadow-search: 0 6px 20px rgba(23, 52, 118, 0.10);
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Consolas", monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-chrome: #0E131D;
+  --bg-surface: #182030;
+  --bg-toolbar: #141B29;
+  --bg-input: #1E283B;
+  --bg-hover: #253147;
+  --bg-active: #2E3D58;
+  --bg-page: #101622;
+  --bg-private: #1C1A2E;
+
+  --text-primary: #EEF2FA;
+  --text-secondary: #9AA8BF;
+  --text-on-accent: #0E131D;
+
+  --border-subtle: #283449;
+  --border-strong: #6A7C99;
+
+  --accent: #78AEFF;
+  --accent-hover: #9BC4FF;
+  --accent-soft: #1B2A47;
+  --accent-glow: rgba(96, 165, 250, 0.16);
+  --focus-ring: #78AEFF;
+
+  --status-ok: #68C794;
+  --status-warn: #E5B454;
+  --status-danger: #F28B82;
+
+  --shadow-tab: 0 1px 4px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-subtle);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--border-subtle);
+  --shadow-search: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-chrome);
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

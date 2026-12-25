@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bookmark - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="bookmarks">
+    <div class="page-shell">
+      <nav class="page-nav" aria-label="Navigasi internal">
+        <a href="http://mybrowser.localhost/newtab" data-page-link="newtab">Tab Baru</a>
+        <a href="http://mybrowser.localhost/bookmarks" data-page-link="bookmarks" aria-current="page">Bookmark</a>
+        <a href="http://mybrowser.localhost/history" data-page-link="history">Riwayat</a>
+        <a href="http://mybrowser.localhost/downloads" data-page-link="downloads">Unduhan</a>
+        <a href="http://mybrowser.localhost/extensions" data-page-link="extensions">Ekstensi</a>
+        <a href="http://mybrowser.localhost/settings" data-page-link="settings">Pengaturan</a>
+      </nav>
+
+      <main class="page-main">
+        <header class="page-header">
+          <div>
+            <h1>Bookmark</h1>
+            <p class="muted">Halaman tersimpan untuk akses cepat. Tekan Ctrl+D di situs mana saja untuk menambah atau melepas bookmark.</p>
+          </div>
+        </header>
+
+        <form id="add-bookmark-form" class="inline-form">
+          <input id="bm-title" class="field-input" type="text" placeholder="Judul (opsional)" />
+          <input id="bm-url" class="field-input" type="text" placeholder="https://contoh.com" required />
+          <button type="submit" class="primary-btn">Tambah</button>
+        </form>
+        <p id="bm-feedback" class="feedback muted" role="status" aria-live="polite"></p>
+
+        <input id="bm-filter" class="field-input filter-input" type="search" placeholder="Filter bookmark" aria-label="Filter bookmark" />
+        <div id="bookmarks-list" class="record-list" aria-live="polite">
+          <div class="state-box">Memuat bookmark...</div>
+        </div>
+      </main>
+    </div>
+
+    <script src="pages.js"></script>
+  </body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tab Baru - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="newtab" class="ntp-body">
+    <div class="ntp-scrim" aria-hidden="true"></div>
+
+    <div class="ntp-shell">
+      <main class="ntp-stage">
+        <div class="ntp-center">
+          <section class="ntp-shortcuts-wrap" aria-label="Pintasan situs">
+            <div id="ntp-shortcuts" class="ntp-shortcuts"></div>
+            <div id="ntp-dots" class="ntp-dots hidden" role="tablist" aria-label="Halaman pintasan"></div>
+          </section>
+
+          <form id="newtab-search-form" class="ntp-search" role="search" autocomplete="off">
+            <img class="ntp-search-logo" src="logo.png" alt="MyBrowser" width="20" height="20" />
+            <label for="newtab-search-input" class="sr-only">Cari apa saja atau masukkan alamat</label>
+            <input
+              id="newtab-search-input"
+              class="ntp-search-input"
+              type="text"
+              spellcheck="false"
+              placeholder="Cari apa saja atau masukkan alamat..."
+            />
+            <button
+              type="submit"
+              class="ntp-search-btn"
+              title="Cari"
+              aria-label="Cari"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M13.2 13.2l3.4 3.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              </svg>
+            </button>
+          </form>
+        </div>
+
+        <footer class="ntp-bottom">
+          <section class="ntp-glass-card ntp-stats-card" aria-label="Statistik privasi">
+            <div class="ntp-card-eyebrow">STATISTIK</div>
+            <div class="ntp-stats-row">
+              <div class="ntp-stat">
+                <span id="stat-blocked" class="ntp-stat-val ntp-accent tabular">0</span>
+                <span class="ntp-stat-label">Iklan &amp; pelacak diblokir</span>
+              </div>
+              <div class="ntp-stat">
+                <span id="stat-bookmarks" class="ntp-stat-val tabular">0</span>
+                <span class="ntp-stat-label">Bookmark tersimpan</span>
+              </div>
+              <div class="ntp-stat">
+                <span id="stat-history" class="ntp-stat-val tabular">0</span>
+                <span class="ntp-stat-label">Situs dikunjungi</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="ntp-glass-card ntp-shields-card" aria-label="Status MyBrowser Shields">
+            <div class="ntp-shields-content">
+              <div class="ntp-shields-head">
+                <span class="ntp-shields-title">MYBROWSER SHIELDS</span>
+                <span id="stat-shields" class="ntp-shields-state">Aktif</span>
+              </div>
+              <div id="ntp-filter-line" class="ntp-shields-meta">Memuat status filter...</div>
+              <div id="ntp-engine-line" class="ntp-shields-meta">Pencarian: Brave Search</div>
+            </div>
+            <button type="button" class="ntp-pill-btn" data-open-page="settings">Kelola</button>
+          </section>
+        </footer>
+      </main>
+    </div>
+
+    <script src="pages.js"></script>
+  </body>
+</html>

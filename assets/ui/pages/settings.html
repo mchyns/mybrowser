@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pengaturan - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="settings">
+    <div class="page-shell">
+      <nav class="page-nav" aria-label="Navigasi internal">
+        <a href="http://mybrowser.localhost/newtab" data-page-link="newtab">Tab Baru</a>
+        <a href="http://mybrowser.localhost/bookmarks" data-page-link="bookmarks">Bookmark</a>
+        <a href="http://mybrowser.localhost/history" data-page-link="history">Riwayat</a>
+        <a href="http://mybrowser.localhost/downloads" data-page-link="downloads">Unduhan</a>
+        <a href="http://mybrowser.localhost/extensions" data-page-link="extensions">Ekstensi</a>
+        <a href="http://mybrowser.localhost/settings" data-page-link="settings" aria-current="page">Pengaturan</a>
+      </nav>
+
+      <main class="page-main">
+        <header class="page-header">
+          <div>
+            <h1>Pengaturan</h1>
+            <p class="muted">Konfigurasi tampilan, pencarian, sesi, dan Perisai Privasi (Shields).</p>
+          </div>
+        </header>
+
+        <section class="settings-section">
+          <h2>Umum</h2>
+          <div class="setting-row">
+            <div>
+              <label for="opt-theme" class="setting-label">Tema tampilan</label>
+              <div class="muted">Ikuti sistem secara otomatis menyesuaikan tema terang/gelap Windows.</div>
+            </div>
+            <select id="opt-theme" class="field-select">
+              <option value="system">Ikut sistem</option>
+              <option value="light">Terang</option>
+              <option value="dark">Gelap</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-search" class="setting-label">Mesin pencari default</label>
+              <div class="muted">Dipakai saat Anda mengetik kata kunci di omnibox.</div>
+            </div>
+            <select id="opt-search" class="field-select">
+              <option value="google">Google</option>
+              <option value="brave">Brave Search</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-restore" class="setting-label">Pulihkan tab terakhir saat dibuka</label>
+              <div class="muted">Tab privat tidak pernah disimpan ke sesi.</div>
+            </div>
+            <input id="opt-restore" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-bm-bar" class="setting-label">Tampilkan bilah bookmark</label>
+              <div class="muted">Bilah tipis di bawah omnibox (pintasan Ctrl+Shift+B).</div>
+            </div>
+            <input id="opt-bm-bar" class="checkbox-input" type="checkbox" />
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Perisai Privasi (Shields)</h2>
+          <div class="setting-row">
+            <div>
+              <label for="opt-shields" class="setting-label">Aktifkan blokir iklan dan pelacak</label>
+              <div class="muted">Berjalan di level jaringan WebView2 menggunakan adblock-rust.</div>
+            </div>
+            <input id="opt-shields" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-strip" class="setting-label">Hapus parameter pelacak pada URL</label>
+              <div class="muted">Membersihkan utm_*, fbclid, gclid, msclkid, dan sejenisnya saat navigasi.</div>
+            </div>
+            <input id="opt-strip" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-https" class="setting-label">Tingkatkan HTTP ke HTTPS</label>
+              <div class="muted">Mengecualikan localhost, 127.0.0.1, dan IP jaringan lokal.</div>
+            </div>
+            <input id="opt-https" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-cosmetic" class="setting-label">Sembunyikan elemen iklan (cosmetic CSS)</label>
+              <div class="muted">Menyisipkan aturan CSS dari daftar filter aktif setelah halaman dimuat.</div>
+            </div>
+            <input id="opt-cosmetic" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-stack">
+            <label for="opt-custom-filter" class="setting-label">URL daftar filter kustom (opsional, HTTPS)</label>
+            <div class="inline-form">
+              <input
+                id="opt-custom-filter"
+                class="field-input"
+                type="url"
+                placeholder="https://contoh.com/filter.txt"
+              />
+              <button id="btn-save-filter-url" class="secondary-btn" type="button">Simpan</button>
+              <button id="btn-refresh-filters" class="primary-btn" type="button">Perbarui EasyList &amp; EasyPrivacy</button>
+            </div>
+            <p id="filter-status-text" class="muted" role="status" aria-live="polite">Memuat status filter...</p>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>DNS Aman (DNS-over-HTTPS)</h2>
+          <div class="setting-row">
+            <div>
+              <label for="opt-dns-provider" class="setting-label">Penyedia DNS</label>
+              <div class="muted">Mengenkripsi pencarian domain untuk privasi dan keandalan koneksi.</div>
+            </div>
+            <select id="opt-dns-provider" class="field-select">
+              <option value="system">Default sistem</option>
+              <option value="cloudflare">Cloudflare (1.1.1.1)</option>
+              <option value="google">Google (8.8.8.8)</option>
+              <option value="quad9">Quad9 (9.9.9.9)</option>
+              <option value="adguard">AdGuard DNS (blokir iklan)</option>
+              <option value="custom">Kustom (HTTPS)</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-dns-mode" class="setting-label">Mode DoH</label>
+              <div class="muted">Otomatis akan fallback ke DNS sistem bila penyedia DoH tidak dapat dijangkau.</div>
+            </div>
+            <select id="opt-dns-mode" class="field-select">
+              <option value="automatic">Otomatis</option>
+              <option value="secure">Ketat (hanya DoH)</option>
+            </select>
+          </div>
+
+          <div id="dns-custom-wrap" class="setting-stack hidden">
+            <label for="opt-dns-custom" class="setting-label">URL template DoH kustom (HTTPS)</label>
+            <div class="inline-form">
+              <input
+                id="opt-dns-custom"
+                class="field-input"
+                type="url"
+                placeholder="https://cloudflare-dns.com/dns-query{?dns}"
+              />
+              <button id="btn-save-dns" class="primary-btn" type="button">Simpan DNS</button>
+            </div>
+          </div>
+
+          <p id="dns-status-text" class="muted" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="settings-section">
+          <h2>Pengecualian situs (Shields dimatikan)</h2>
+          <div id="disabled-hosts-list" class="record-list">
+            <div class="state-box">Tidak ada situs dalam daftar pengecualian.</div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="pages.js"></script>
+  </body>
+</html>
