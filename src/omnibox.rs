@@ -1,9 +1,45 @@
 use crate::events::{
-    INTERNAL_HOST, INTERNAL_SCHEME, InternalPage, OmniboxSuggestion, SearchEngine, SuggestionKind,
-    UI_HOST, UI_SCHEME,
+    CustomSearchEngine, INTERNAL_HOST, INTERNAL_SCHEME, InternalPage, OmniboxSuggestion,
+    SearchEngine, SuggestionKind, UI_HOST, UI_SCHEME,
 };
 use crate::storage::{Bookmark, HistoryEntry};
 use url::{Url, form_urlencoded};
+
+pub fn match_custom_search(
+    raw: &str,
+    custom_engines: &[CustomSearchEngine],
+) -> Option<(String, String, String)> {
+    let trimmed = raw.trim();
+    let (kw, rest) = trimmed.split_once(char::is_whitespace)?;
+    let query = rest.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let kw_l = kw.to_ascii_lowercase();
+    let eng = custom_engines
+        .iter()
+        .find(|e| e.keyword.trim().to_ascii_lowercase() == kw_l)?;
+    let tmpl = eng.url_template.trim();
+    let tmpl_l = tmpl.to_ascii_lowercase();
+    if (!tmpl_l.starts_with("https://") && !tmpl_l.starts_with("http://"))
+        || !tmpl.contains("%s")
+    {
+        return None;
+    }
+    let encoded: String = form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    Some((eng.name.clone(), query.to_string(), tmpl.replace("%s", &encoded)))
+}
+
+pub fn resolve_input_with_custom(
+    raw: &str,
+    search_engine: SearchEngine,
+    custom_engines: &[CustomSearchEngine],
+) -> String {
+    if let Some((_, _, url)) = match_custom_search(raw, custom_engines) {
+        return url;
+    }
+    resolve_input(raw, search_engine)
+}
 
 pub fn resolve_input(raw: &str, search_engine: SearchEngine) -> String {
     let trimmed = raw.trim();
@@ -116,6 +152,32 @@ pub fn extract_host(raw: &str) -> Option<String> {
     }
 }
 
+pub fn build_suggestions_with_custom(
+    query: &str,
+    bookmarks: &[Bookmark],
+    history: &[HistoryEntry],
+    search_engine: SearchEngine,
+    custom_engines: &[CustomSearchEngine],
+    limit: usize,
+) -> Vec<OmniboxSuggestion> {
+    let mut out = build_suggestions(query, bookmarks, history, search_engine, limit);
+    if let Some((name, q, url)) = match_custom_search(query, custom_engines) {
+        out.retain(|s| s.url != url);
+        out.insert(
+            0,
+            OmniboxSuggestion {
+                kind: SuggestionKind::Search,
+                title: format!("Cari \"{q}\" di {name}"),
+                url,
+                display_url: format!("{name} - {q}"),
+                favicon: None,
+            },
+        );
+        out.truncate(limit);
+    }
+    out
+}
+
 pub fn build_suggestions(
     query: &str,
     bookmarks: &[Bookmark],
@@ -171,6 +233,8 @@ pub fn build_suggestions(
         InternalPage::History,
         InternalPage::Downloads,
         InternalPage::Extensions,
+        InternalPage::Passwords,
+        InternalPage::Workspaces,
         InternalPage::Settings,
     ];
     for page in internals {
@@ -388,5 +452,18 @@ mod tests {
         assert_eq!(results[0].kind, SuggestionKind::Search);
         assert!(results.iter().any(|s| s.kind == SuggestionKind::Bookmark));
         assert!(!results.iter().any(|s| s.display_url.contains("github.com")));
+    }
+
+    #[test]
+    fn resolves_custom_search_keyword() {
+        let custom = vec![CustomSearchEngine {
+            name: "YouTube".into(),
+            keyword: "@yt".into(),
+            url_template: "https://www.youtube.com/results?search_query=%s".into(),
+        }];
+        assert_eq!(
+            resolve_input_with_custom("@yt rust async", SearchEngine::Google, &custom),
+            "https://www.youtube.com/results?search_query=rust+async"
+        );
     }
 }

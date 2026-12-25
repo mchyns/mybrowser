@@ -4,11 +4,13 @@ mod app;
 mod downloads;
 mod events;
 mod extensions;
+mod import;
 mod omnibox;
 mod protocols;
 mod shields;
 mod storage;
 mod tabs;
+mod updater;
 #[cfg(target_os = "windows")]
 mod webview_win;
 

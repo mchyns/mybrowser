@@ -1,55 +1,91 @@
+use crate::downloads::{resolve_destination, suggest_filename_from_url};
 use crate::events::{AppEvent, ExtensionInfo, INTERNAL_HOST, ShortcutAction, ThemeMode, UI_HOST};
 use crate::omnibox::extract_host;
 use crate::shields::{NetworkDecision, ShieldsEngine, maybe_upgrade_https, strip_tracking_params};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_BROWSING_DATA_KINDS, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+    COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-    COREWEBVIEW2_PROCESS_KIND_RENDERER,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PERMISSION_KIND,
+    COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
+    COREWEBVIEW2_PROCESS_KIND_RENDERER, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST, GetAvailableCoreWebView2BrowserVersionString,
-    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_13, ICoreWebView2_15, ICoreWebView2_19,
-    ICoreWebView2_20, ICoreWebView2Controller, ICoreWebView2Environment13, ICoreWebView2FrameInfo2,
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8,
+    ICoreWebView2_13, ICoreWebView2_15, ICoreWebView2_16, ICoreWebView2_19, ICoreWebView2_20,
+    ICoreWebView2_28, ICoreWebView2Controller, ICoreWebView2Deferral,
+    ICoreWebView2DownloadOperation, ICoreWebView2Environment13, ICoreWebView2Environment15,
+    ICoreWebView2FrameInfo2, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Profile2,
     ICoreWebView2Profile7, ICoreWebView2Settings,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
-    DocumentTitleChangedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    GetProcessExtendedInfosCompletedHandler, HistoryChangedEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-    SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    BytesReceivedChangedEventHandler, CapturePreviewCompletedHandler,
+    ClearBrowsingDataCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
+    FindStartCompletedHandler, GetFaviconCompletedHandler, GetProcessExtendedInfosCompletedHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    IsMutedChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    PermissionRequestedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
+    ProfileGetBrowserExtensionsCompletedHandler, SourceChangedEventHandler,
+    StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    take_pwstr,
 };
-use windows::Win32::Foundation::{CloseHandle, HWND, POINT};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::Foundation::{
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT,
+    POINT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Dwm::{
+    DWM_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IStream, STREAM_SEEK_SET,
+};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetFocus};
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+    FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
     SHCreateMemStream, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, HWND_TOP, IsChild, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow,
+    CallWindowProcW, EnumWindows, GWLP_WNDPROC, GetClientRect, GetCursorPos, GetForegroundWindow,
+    GetPropW, GetWindowRect, HWND_TOP, IsChild, IsIconic, IsWindowVisible, RemovePropW, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+    SetForegroundWindow, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_COPYDATA,
+    WM_ERASEBKGND, WM_NCDESTROY, WNDPROC,
 };
-use windows::core::{Interface, PCWSTR, PWSTR};
+use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 use wry::{WebView, WebViewExtWindows};
 
 #[derive(Debug, Clone)]
@@ -88,11 +124,64 @@ impl SharedShields {
     }
 }
 
+pub type SharedDownloads = Rc<RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>>;
+pub type SharedPermissions = Rc<RefCell<HashMap<String, String>>>;
+
+pub fn new_shared_downloads() -> SharedDownloads {
+    Rc::new(RefCell::new(HashMap::new()))
+}
+
+pub fn new_shared_permissions(initial: HashMap<String, String>) -> SharedPermissions {
+    Rc::new(RefCell::new(initial))
+}
+
+thread_local! {
+    static PENDING_PERMISSIONS: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> =
+        RefCell::new(HashMap::new());
+}
+static NEXT_PERMISSION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn permission_kind_meta(kind: COREWEBVIEW2_PERMISSION_KIND) -> (&'static str, &'static str) {
+    if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+        ("camera", "Kamera")
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+        ("microphone", "Mikrofon")
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION {
+        ("geolocation", "Lokasi")
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+        ("notifications", "Notifikasi")
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+        ("clipboard_read", "Baca Clipboard")
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY {
+        ("autoplay", "Putar otomatis media")
+    } else {
+        ("other", "Izin situs")
+    }
+}
+
+pub fn respond_permission(id: u64, allow: bool) -> Option<()> {
+    let (args, def) = PENDING_PERMISSIONS.with(|m| m.borrow_mut().remove(&id))?;
+    unsafe {
+        let _ = args.SetState(if allow {
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+        } else {
+            COREWEBVIEW2_PERMISSION_STATE_DENY
+        });
+        let _ = def.Complete();
+    }
+    Some(())
+}
+
 pub fn attach_tab_hooks(
     webview: &WebView,
     tab_id_cell: Arc<AtomicU64>,
     proxy: EventLoopProxy<AppEvent>,
     shields: SharedShields,
+    downloads: SharedDownloads,
+    permissions: SharedPermissions,
+    ask_download_location: Arc<AtomicBool>,
+    downloads_dir: PathBuf,
+    next_download_id: Arc<AtomicU64>,
     is_internal: bool,
 ) -> windows::core::Result<()> {
     let controller: ICoreWebView2Controller = webview.controller();
@@ -449,11 +538,39 @@ pub fn attach_tab_hooks(
         }
     }
 
+    // ContainsFullScreenElementChanged (YouTube / HTML5 video fullscreen!).
+    {
+        let proxy_fs = proxy.clone();
+        let id_fs = tab_id_cell.clone();
+        let fs_handler =
+            ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _args| {
+                let Some(sender) = sender else {
+                    return Ok(());
+                };
+                let mut is_fs = false.into();
+                unsafe {
+                    let _ = sender.ContainsFullScreenElement(&mut is_fs);
+                }
+                let tab_id = id_fs.load(Ordering::Acquire);
+                if tab_id != 0 {
+                    let _ = proxy_fs.send_event(AppEvent::TabFullscreenChanged {
+                        tab_id,
+                        is_fullscreen: is_fs.as_bool(),
+                    });
+                }
+                Ok(())
+            }));
+        let mut token = 0i64;
+        unsafe {
+            let _ = core.add_ContainsFullScreenElementChanged(&fs_handler, &mut token);
+        }
+    }
+
     // FaviconChanged (reads PNG straight from WebView2 cache; zero extra network requests).
     if !is_internal {
         if let Ok(core15) = core.cast::<ICoreWebView2_15>() {
             let proxy_fav = proxy.clone();
-            let id_fav = tab_id_cell;
+            let id_fav = tab_id_cell.clone();
             let source_fav = current_source;
             let fav_handler = FaviconChangedEventHandler::create(Box::new(move |sender, _args| {
                 let Some(sender) = sender else {
@@ -500,10 +617,640 @@ pub fn attach_tab_hooks(
                 let _ = core15.add_FaviconChanged(&fav_handler, &mut token);
             }
         }
+
+        // Audio playing / muted indicators via ICoreWebView2_8.
+        if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+            let emit_audio = {
+                let proxy_a = proxy.clone();
+                let id_a = tab_id_cell.clone();
+                move |c8: &ICoreWebView2_8| {
+                    let mut playing = false.into();
+                    let mut muted = false.into();
+                    unsafe {
+                        let _ = c8.IsDocumentPlayingAudio(&mut playing);
+                        let _ = c8.IsMuted(&mut muted);
+                    }
+                    let tab_id = id_a.load(Ordering::Acquire);
+                    if tab_id != 0 {
+                        let _ = proxy_a.send_event(AppEvent::TabAudioChanged {
+                            tab_id,
+                            playing_audio: playing.as_bool(),
+                            muted: muted.as_bool(),
+                        });
+                    }
+                }
+            };
+            let emit_audio_2 = emit_audio.clone();
+            let playing_h =
+                IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(s) = sender {
+                        if let Ok(c8) = s.cast::<ICoreWebView2_8>() {
+                            emit_audio(&c8);
+                        }
+                    }
+                    Ok(())
+                }));
+            let muted_h = IsMutedChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(s) = sender {
+                    if let Ok(c8) = s.cast::<ICoreWebView2_8>() {
+                        emit_audio_2(&c8);
+                    }
+                }
+                Ok(())
+            }));
+            let mut t1 = 0i64;
+            let mut t2 = 0i64;
+            unsafe {
+                let _ = core8.add_IsDocumentPlayingAudioChanged(&playing_h, &mut t1);
+                let _ = core8.add_IsMutedChanged(&muted_h, &mut t2);
+            }
+        }
+
+        // Real-time downloads with Save-As dialog and Pause/Resume/Cancel via ICoreWebView2_4::add_DownloadStarting.
+        if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
+            let proxy_dl = proxy.clone();
+            let ops_map = downloads;
+            let dl_dir = downloads_dir;
+            let id_gen = next_download_id;
+            let ask_flag = ask_download_location;
+            let ctrl_dl = controller.clone();
+            let dl_handler = DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let Ok(op) = (unsafe { args.DownloadOperation() }) else {
+                    return Ok(());
+                };
+                let mut uri_raw = PWSTR::null();
+                let url = if unsafe { op.Uri(&mut uri_raw) }.is_ok() {
+                    take_pwstr(uri_raw)
+                } else {
+                    String::new()
+                };
+
+                // Route Chrome Web Store CRX downloads straight into our safe local CRX installer.
+                let lower = url.to_ascii_lowercase();
+                if lower.contains("clients2.google.com/service/update2/crx")
+                    || lower.contains("clients2.googleusercontent.com/crx/")
+                {
+                    if let Some(ext_id) = extract_crx_id_from_dl_url(&url) {
+                        unsafe {
+                            let _ = args.SetCancel(true);
+                            let _ = args.SetHandled(true);
+                        }
+                        let _ = proxy_dl.send_event(AppEvent::UiCommandFromChrome(
+                            serde_json::json!({
+                                "type": "install_extension_from_store",
+                                "input": ext_id
+                            })
+                            .to_string(),
+                        ));
+                        return Ok(());
+                    }
+                }
+
+                let mut res_raw = PWSTR::null();
+                let hinted_path = if unsafe { args.ResultFilePath(&mut res_raw) }.is_ok() {
+                    Some(take_pwstr(res_raw))
+                } else {
+                    None
+                };
+                let hinted_name = hinted_path
+                    .as_deref()
+                    .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()));
+                let filename = suggest_filename_from_url(&url, hinted_name);
+                let dest = if ask_flag.load(Ordering::Acquire) {
+                    let _defer = unsafe { args.GetDeferral().ok() };
+                    let mut parent_hwnd = HWND::default();
+                    unsafe {
+                        let _ = ctrl_dl.ParentWindow(&mut parent_hwnd);
+                    }
+                    let chosen = pick_save_download_file(parent_hwnd.0 as isize, &dl_dir, &filename);
+                    let Some(path) = chosen else {
+                        unsafe {
+                            let _ = args.SetCancel(true);
+                            let _ = args.SetHandled(true);
+                        }
+                        if let Some(d) = _defer {
+                            unsafe {
+                                let _ = d.Complete();
+                            }
+                        }
+                        return Ok(());
+                    };
+                    let dest_w: Vec<u16> = path
+                        .to_string_lossy()
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
+                    unsafe {
+                        let _ = args.SetResultFilePath(PCWSTR(dest_w.as_ptr()));
+                        let _ = args.SetHandled(true);
+                    }
+                    if let Some(d) = _defer {
+                        unsafe {
+                            let _ = d.Complete();
+                        }
+                    }
+                    path
+                } else {
+                    let d = resolve_destination(&dl_dir, &filename);
+                    let dest_w: Vec<u16> = d
+                        .to_string_lossy()
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
+                    unsafe {
+                        let _ = args.SetResultFilePath(PCWSTR(dest_w.as_ptr()));
+                        let _ = args.SetHandled(true);
+                    }
+                    d
+                };
+                let final_name = dest
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("download")
+                    .to_string();
+
+                let dl_id = id_gen.fetch_add(1, Ordering::Relaxed);
+                let mut total_bytes = 0i64;
+                unsafe {
+                    let _ = op.TotalBytesToReceive(&mut total_bytes);
+                }
+                let _ = proxy_dl.send_event(AppEvent::DownloadStarted {
+                    id: dl_id,
+                    url: url.clone(),
+                    path: dest.clone(),
+                    filename: final_name,
+                    total_bytes: total_bytes.max(0) as u64,
+                });
+
+                ops_map.borrow_mut().insert(dl_id, op.clone());
+
+                let proxy_prog = proxy_dl.clone();
+                let last_emit = Rc::new(RefCell::new(std::time::Instant::now()));
+                let bytes_h = BytesReceivedChangedEventHandler::create(Box::new(move |op_opt, _| {
+                    let Some(cur) = op_opt else {
+                        return Ok(());
+                    };
+                    if last_emit.borrow().elapsed() < std::time::Duration::from_millis(120) {
+                        return Ok(());
+                    }
+                    *last_emit.borrow_mut() = std::time::Instant::now();
+                    let mut got = 0i64;
+                    let mut tot = 0i64;
+                    let mut can_res = false.into();
+                    let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                    unsafe {
+                        let _ = cur.BytesReceived(&mut got);
+                        let _ = cur.TotalBytesToReceive(&mut tot);
+                        let _ = cur.CanResume(&mut can_res);
+                        let _ = cur.State(&mut state);
+                    }
+                    let paused = state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && can_res.as_bool();
+                    let _ = proxy_prog.send_event(AppEvent::DownloadProgress {
+                        id: dl_id,
+                        bytes_received: got.max(0) as u64,
+                        total_bytes: tot.max(0) as u64,
+                        paused,
+                        can_resume: can_res.as_bool(),
+                    });
+                    Ok(())
+                }));
+
+                let proxy_state = proxy_dl.clone();
+                let ops_cleanup = ops_map.clone();
+                let url_done = url;
+                let dest_done = dest;
+                let state_h = StateChangedEventHandler::create(Box::new(move |op_opt, _| {
+                    let Some(cur) = op_opt else {
+                        return Ok(());
+                    };
+                    let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                    let mut got = 0i64;
+                    let mut tot = 0i64;
+                    let mut can_res = false.into();
+                    unsafe {
+                        let _ = cur.State(&mut state);
+                        let _ = cur.BytesReceived(&mut got);
+                        let _ = cur.TotalBytesToReceive(&mut tot);
+                        let _ = cur.CanResume(&mut can_res);
+                    }
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        ops_cleanup.borrow_mut().remove(&dl_id);
+                        let _ = proxy_state.send_event(AppEvent::DownloadCompleted {
+                            id: dl_id,
+                            url: url_done.clone(),
+                            path: Some(dest_done.clone()),
+                            success: true,
+                            canceled: false,
+                        });
+                    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                        if can_res.as_bool() {
+                            let _ = proxy_state.send_event(AppEvent::DownloadProgress {
+                                id: dl_id,
+                                bytes_received: got.max(0) as u64,
+                                total_bytes: tot.max(0) as u64,
+                                paused: true,
+                                can_resume: true,
+                            });
+                        } else {
+                            ops_cleanup.borrow_mut().remove(&dl_id);
+                            let _ = proxy_state.send_event(AppEvent::DownloadCompleted {
+                                id: dl_id,
+                                url: url_done.clone(),
+                                path: Some(dest_done.clone()),
+                                success: false,
+                                canceled: true,
+                            });
+                        }
+                    } else {
+                        let _ = proxy_state.send_event(AppEvent::DownloadProgress {
+                            id: dl_id,
+                            bytes_received: got.max(0) as u64,
+                            total_bytes: tot.max(0) as u64,
+                            paused: false,
+                            can_resume: can_res.as_bool(),
+                        });
+                    }
+                    Ok(())
+                }));
+
+                let mut tb = 0i64;
+                let mut ts = 0i64;
+                unsafe {
+                    let _ = op.add_BytesReceivedChanged(&bytes_h, &mut tb);
+                    let _ = op.add_StateChanged(&state_h, &mut ts);
+                }
+                Ok(())
+            }));
+            let mut dt = 0i64;
+            unsafe {
+                let _ = core4.add_DownloadStarting(&dl_handler, &mut dt);
+            }
+        }
+
+        // Site permissions prompt & persistence via add_PermissionRequested.
+        {
+            let proxy_perm = proxy.clone();
+            let perms_map = permissions;
+            let perm_h = PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut uri_raw = PWSTR::null();
+                let uri = if unsafe { args.Uri(&mut uri_raw) }.is_ok() {
+                    take_pwstr(uri_raw)
+                } else {
+                    String::new()
+                };
+                let Some(host) = extract_host(&uri) else {
+                    return Ok(());
+                };
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY;
+                if unsafe { args.PermissionKind(&mut kind) }.is_err() {
+                    return Ok(());
+                }
+                let (kind_key, label) = permission_kind_meta(kind);
+                let lookup = format!("{host}|{kind_key}");
+                if let Some(saved) = perms_map.borrow().get(&lookup).cloned() {
+                    unsafe {
+                        let _ = args.SetState(if saved == "allow" {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        });
+                    }
+                    return Ok(());
+                }
+                let Ok(def) = (unsafe { args.GetDeferral() }) else {
+                    return Ok(());
+                };
+                let pid = NEXT_PERMISSION_ID.fetch_add(1, Ordering::Relaxed);
+                PENDING_PERMISSIONS.with(|m| {
+                    m.borrow_mut().insert(pid, (args.clone(), def));
+                });
+                let _ = proxy_perm.send_event(AppEvent::PermissionRequested {
+                    id: pid,
+                    host,
+                    kind: kind_key.to_string(),
+                    label: label.to_string(),
+                });
+                Ok(())
+            }));
+            let mut pt = 0i64;
+            unsafe {
+                let _ = core.add_PermissionRequested(&perm_h, &mut pt);
+            }
+        }
     }
 
     attach_shortcut_hook(&controller, proxy)?;
     Ok(())
+}
+
+fn extract_crx_id_from_dl_url(raw_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw_url).ok()?;
+    for (k, v) in parsed.query_pairs() {
+        if k == "x" {
+            for part in v.split('&') {
+                if let Some(id_raw) = part.strip_prefix("id=") {
+                    if let Some(id) = crate::extensions::extract_extension_id(id_raw) {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn pause_download(downloads: &SharedDownloads, id: u64) {
+    if let Some(op) = downloads.borrow().get(&id) {
+        unsafe {
+            let _ = op.Pause();
+        }
+    }
+}
+
+pub fn resume_download(downloads: &SharedDownloads, id: u64) {
+    if let Some(op) = downloads.borrow().get(&id) {
+        unsafe {
+            let _ = op.Resume();
+        }
+    }
+}
+
+pub fn cancel_download(downloads: &SharedDownloads, id: u64) {
+    if let Some(op) = downloads.borrow().get(&id) {
+        unsafe {
+            let _ = op.Cancel();
+        }
+    }
+}
+
+pub fn set_tab_muted(webview: &WebView, muted: bool) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+            unsafe {
+                let _ = core8.SetIsMuted(muted);
+            }
+        }
+    }
+}
+
+pub fn suspend_tab(webview: &WebView, tab_id: u64, proxy: EventLoopProxy<AppEvent>) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        return;
+    };
+    let Ok(core3) = core.cast::<ICoreWebView2_3>() else {
+        return;
+    };
+    let handler = TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
+        if hr.is_ok() && ok {
+            let _ = proxy.send_event(AppEvent::TabSuspendedChanged {
+                tab_id,
+                sleeping: true,
+            });
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = core3.TrySuspend(&handler);
+    }
+}
+
+pub fn resume_tab(webview: &WebView) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+            let mut suspended = false.into();
+            unsafe {
+                if core3.IsSuspended(&mut suspended).is_ok() && suspended.as_bool() {
+                    let _ = core3.Resume();
+                }
+            }
+        }
+    }
+}
+
+pub fn find_start(
+    webview: &WebView,
+    tab_id: u64,
+    query: &str,
+    case_sensitive: bool,
+    proxy: EventLoopProxy<AppEvent>,
+) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        return;
+    };
+    let Ok(core28) = core.cast::<ICoreWebView2_28>() else {
+        return;
+    };
+    let Ok(find) = (unsafe { core28.Find() }) else {
+        return;
+    };
+    let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+        return;
+    };
+    let Ok(env) = (unsafe { core2.Environment() }) else {
+        return;
+    };
+    let Ok(env15) = env.cast::<ICoreWebView2Environment15>() else {
+        return;
+    };
+    let Ok(opts) = (unsafe { env15.CreateFindOptions() }) else {
+        return;
+    };
+    let q_w: Vec<u16> = query.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = opts.SetFindTerm(PCWSTR(q_w.as_ptr()));
+        let _ = opts.SetIsCaseSensitive(case_sensitive);
+        let _ = opts.SetShouldHighlightAllMatches(true);
+    }
+
+    let emit_idx = {
+        let p = proxy.clone();
+        FindActiveMatchIndexChangedEventHandler::create(Box::new(move |f_opt, _| {
+            if let Some(f) = f_opt {
+                let mut idx = 0i32;
+                let mut total = 0i32;
+                unsafe {
+                    let _ = f.ActiveMatchIndex(&mut idx);
+                    let _ = f.MatchCount(&mut total);
+                }
+                let _ = p.send_event(AppEvent::TabFindUpdated {
+                    tab_id,
+                    active_index: idx,
+                    total,
+                });
+            }
+            Ok(())
+        }))
+    };
+    let emit_cnt = {
+        let p = proxy.clone();
+        FindMatchCountChangedEventHandler::create(Box::new(move |f_opt, _| {
+            if let Some(f) = f_opt {
+                let mut idx = 0i32;
+                let mut total = 0i32;
+                unsafe {
+                    let _ = f.ActiveMatchIndex(&mut idx);
+                    let _ = f.MatchCount(&mut total);
+                }
+                let _ = p.send_event(AppEvent::TabFindUpdated {
+                    tab_id,
+                    active_index: idx,
+                    total,
+                });
+            }
+            Ok(())
+        }))
+    };
+    let find_after = find.clone();
+    let started = FindStartCompletedHandler::create(Box::new(move |hr| {
+        if hr.is_ok() {
+            let mut idx = 0i32;
+            let mut total = 0i32;
+            unsafe {
+                let _ = find_after.ActiveMatchIndex(&mut idx);
+                let _ = find_after.MatchCount(&mut total);
+            }
+            let _ = proxy.send_event(AppEvent::TabFindUpdated {
+                tab_id,
+                active_index: idx,
+                total,
+            });
+        }
+        Ok(())
+    }));
+
+    let mut ti = 0i64;
+    let mut tc = 0i64;
+    unsafe {
+        let _ = find.add_ActiveMatchIndexChanged(&emit_idx, &mut ti);
+        let _ = find.add_MatchCountChanged(&emit_cnt, &mut tc);
+        let _ = find.Start(&opts, &started);
+    }
+}
+
+pub fn find_next(webview: &WebView) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core28) = core.cast::<ICoreWebView2_28>() {
+            if let Ok(find) = unsafe { core28.Find() } {
+                unsafe {
+                    let _ = find.FindNext();
+                }
+            }
+        }
+    }
+}
+
+pub fn find_prev(webview: &WebView) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core28) = core.cast::<ICoreWebView2_28>() {
+            if let Ok(find) = unsafe { core28.Find() } {
+                unsafe {
+                    let _ = find.FindPrevious();
+                }
+            }
+        }
+    }
+}
+
+pub fn find_stop(webview: &WebView) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core28) = core.cast::<ICoreWebView2_28>() {
+            if let Ok(find) = unsafe { core28.Find() } {
+                unsafe {
+                    let _ = find.Stop();
+                }
+            }
+        }
+    }
+}
+
+pub fn clear_browsing_data(
+    webview: &WebView,
+    range_secs: Option<f64>,
+    clear_history: bool,
+    clear_site_data: bool,
+    proxy: EventLoopProxy<AppEvent>,
+) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        let _ = proxy.send_event(AppEvent::ClearBrowsingDataDone(
+            "Data riwayat lokal dibersihkan.".into(),
+        ));
+        return;
+    };
+    let Ok(core13) = core.cast::<ICoreWebView2_13>() else {
+        return;
+    };
+    let Ok(profile) = (unsafe { core13.Profile() }) else {
+        return;
+    };
+    let Ok(profile2) = profile.cast::<ICoreWebView2Profile2>() else {
+        return;
+    };
+
+    let mut kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
+    if clear_history {
+        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(
+            kinds.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0,
+        );
+    }
+    if clear_site_data {
+        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(
+            kinds.0
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES.0
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE.0,
+        );
+    }
+    if kinds.0 == 0 {
+        let _ = proxy.send_event(AppEvent::ClearBrowsingDataDone(
+            "Pilih minimal satu jenis data untuk dihapus.".into(),
+        ));
+        return;
+    }
+
+    let now = crate::storage::now_unix_secs() as f64;
+    let start = range_secs.map(|d| (now - d).max(0.0)).unwrap_or(0.0);
+    let end = now + 60.0;
+
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |hr| {
+        let msg = if hr.is_ok() {
+            "Data browsing berhasil dihapus."
+        } else {
+            "Gagal menghapus sebagian data WebView2."
+        };
+        let _ = proxy.send_event(AppEvent::ClearBrowsingDataDone(msg.into()));
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile2.ClearBrowsingDataInTimeRange(kinds, start, end, &handler);
+    }
+}
+
+pub fn pick_wallpaper_file(owner_hwnd: isize) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        let title: Vec<u16> = "Pilih gambar wallpaper Tab Baru (PNG/JPG/WEBP)\0"
+            .encode_utf16()
+            .collect();
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
+        if dialog.Show(Some(HWND(owner_hwnd as *mut _))).is_err() {
+            return None;
+        }
+        let item = dialog.GetResult().ok()?;
+        let raw_pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw_pwstr.to_string().ok();
+        CoTaskMemFree(Some(raw_pwstr.0 as *const _));
+        path_str.map(PathBuf::from)
+    }
 }
 
 fn is_vk_down(vk: i32) -> bool {
@@ -899,15 +1646,423 @@ pub fn set_preferred_color_scheme(webview: &WebView, mode: ThemeMode) {
         ThemeMode::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
         ThemeMode::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
     };
-    if let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
         if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
-            if let Ok(profile) = (unsafe { core13.Profile() }) {
+            if let Ok(profile) = unsafe { core13.Profile() } {
                 unsafe {
                     let _ = profile.SetPreferredColorScheme(scheme);
                 }
             }
         }
     }
+}
+
+pub fn reparent_webview(webview: &WebView, new_parent_hwnd: isize) {
+    // CRITICAL: use wry's reparent() so wry's container HWND moves with the WebView2 controller.
+    // Calling controller.SetParentWindow() directly leaves wry's container behind and breaks set_bounds().
+    let _ = webview.reparent(new_parent_hwnd);
+    unsafe {
+        let _ = webview.controller().NotifyParentWindowPositionChanged();
+    }
+}
+
+pub fn apply_rounded_corners(hwnd: isize) {
+    let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            HWND(hwnd as *mut _),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+    }
+}
+
+thread_local! {
+    static PENDING_CAPTURES: RefCell<HashMap<u64, IStream>> = RefCell::new(HashMap::new());
+}
+static NEXT_CAPTURE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn capture_screenshot(
+    webview: &WebView,
+    downloads_dir: PathBuf,
+    current_url: String,
+    proxy: EventLoopProxy<AppEvent>,
+) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        let _ = proxy.send_event(AppEvent::ScreenshotFailed("Tab aktif tidak siap difoto.".into()));
+        return;
+    };
+    let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+        let _ = proxy.send_event(AppEvent::ScreenshotFailed("Gagal membuat buffer gambar.".into()));
+        return;
+    };
+    let cid = NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed);
+    PENDING_CAPTURES.with(|m| {
+        m.borrow_mut().insert(cid, stream.clone());
+    });
+    let handler = CapturePreviewCompletedHandler::create(Box::new(move |hr| {
+        let st_opt = PENDING_CAPTURES.with(|m| m.borrow_mut().remove(&cid));
+        let Some(st) = st_opt else {
+            return Ok(());
+        };
+        if hr.is_err() {
+            let _ = proxy.send_event(AppEvent::ScreenshotFailed(
+                "WebView2 gagal mengambil screenshot.".into(),
+            ));
+            return Ok(());
+        }
+        unsafe {
+            let _ = st.Seek(0, STREAM_SEEK_SET, None);
+        }
+        let Some(bytes) = read_istream_capped(&st, 32 * 1024 * 1024) else {
+            let _ = proxy.send_event(AppEvent::ScreenshotFailed(
+                "Screenshot kosong atau terlalu besar.".into(),
+            ));
+            return Ok(());
+        };
+        let ts = crate::storage::now_unix_secs();
+        let dest = resolve_destination(&downloads_dir, &format!("mybrowser-screenshot-{ts}.png"));
+        match std::fs::write(&dest, &bytes) {
+            Ok(()) => {
+                let _ = proxy.send_event(AppEvent::ScreenshotCaptured {
+                    path: dest,
+                    bytes: bytes.len(),
+                    url: current_url,
+                });
+            }
+            Err(err) => {
+                let _ = proxy.send_event(AppEvent::ScreenshotFailed(format!(
+                    "Gagal menyimpan PNG: {err}"
+                )));
+            }
+        }
+        Ok(())
+    }));
+    if unsafe {
+        core.CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+            &stream,
+            &handler,
+        )
+    }
+    .is_err()
+    {
+        PENDING_CAPTURES.with(|m| {
+            m.borrow_mut().remove(&cid);
+        });
+    }
+}
+
+pub fn extract_reader_article(
+    webview: &WebView,
+    fallback_url: String,
+    proxy: EventLoopProxy<AppEvent>,
+) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        return;
+    };
+    let script = r#"(() => {
+        const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+        const root = document.querySelector('article') || document.querySelector('main') || document.body;
+        const h1 = (root && root.querySelector('h1')) || document.querySelector('h1');
+        const title = clean((h1 && h1.innerText) || document.title || location.hostname);
+        const byEl = document.querySelector('[rel="author"], .author, .byline, meta[name="author"]');
+        const byline = byEl ? clean(byEl.content || byEl.innerText || '') : location.hostname;
+        const paras = [];
+        if (root) {
+            const nodes = root.querySelectorAll('h2, h3, p, li, blockquote');
+            const seen = new Set();
+            for (const n of nodes) {
+                if (n.closest('nav, header, footer, aside, script, style, noscript, form')) continue;
+                const txt = clean(n.innerText);
+                if (txt.length < (n.tagName === 'H2' || n.tagName === 'H3' ? 4 : 30)) continue;
+                if (seen.has(txt)) continue;
+                seen.add(txt);
+                paras.push(n.tagName === 'H2' || n.tagName === 'H3' ? '## ' + txt : txt);
+                if (paras.length >= 220) break;
+            }
+        }
+        return JSON.stringify({ title, byline, url: location.href, paragraphs: paras });
+    })()"#;
+    let wide: Vec<u16> = script.encode_utf16().chain(Some(0)).collect();
+    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |hr, raw_json| {
+        if hr.is_ok() {
+            // ExecuteScript returns a JSON-encoded string containing our JSON object.
+            if let Ok(inner) = serde_json::from_str::<String>(&raw_json) {
+                if let Ok(mut art) = serde_json::from_str::<crate::events::ReaderArticle>(&inner) {
+                    if art.url.is_empty() {
+                        art.url = fallback_url.clone();
+                    }
+                    if art.paragraphs.is_empty() {
+                        art.paragraphs.push(
+                            "Tidak ditemukan teks artikel yang cukup panjang pada halaman ini.".into(),
+                        );
+                    }
+                    let _ = proxy.send_event(AppEvent::ReaderArticleExtracted(art));
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = core.ExecuteScript(PCWSTR(wide.as_ptr()), &handler);
+    }
+}
+
+pub fn toggle_picture_in_picture(webview: &WebView) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        return;
+    };
+    let script = r#"(() => {
+        if (document.pictureInPictureElement) {
+            document.exitPictureInPicture().catch(() => {});
+            return;
+        }
+        const vids = Array.from(document.querySelectorAll('video'));
+        const active = vids.find(v => !v.paused && v.readyState >= 2) || vids.find(v => v.readyState >= 2) || vids[0];
+        if (active && active.requestPictureInPicture) {
+            active.requestPictureInPicture().catch(() => {});
+        }
+    })()"#;
+    let wide: Vec<u16> = script.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = core.ExecuteScript(PCWSTR(wide.as_ptr()), None);
+    }
+}
+
+pub fn extract_google_account(webview: &WebView, proxy: EventLoopProxy<AppEvent>) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        return;
+    };
+    let script = r#"(() => {
+        const host = (location.hostname || '').toLowerCase();
+        const isGoogle = host === 'google.com' || host.endsWith('.google.com') || host === 'youtube.com' || host.endsWith('.youtube.com');
+        if (!isGoogle) return '';
+        let name = null;
+        let email = null;
+        let avatar_url = null;
+        const candidates = document.querySelectorAll(
+            'a[aria-label*="Google Account"], a[aria-label*="Akun Google"], button[aria-label*="Google Account"], button[aria-label*="Akun Google"], [role="button"][aria-label*="Google Account"], [role="button"][aria-label*="Akun Google"], a[href*="SignOutOptions"]'
+        );
+        for (const btn of candidates) {
+            const raw = (btn.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+            if (raw) {
+                const emailMatch = raw.match(/[^\s()<>"]+@[^\s()<>"]+\.[^\s()<>"]+/);
+                if (emailMatch) email = emailMatch[0].trim();
+                let nm = raw
+                    .replace(/^(Google Account|Akun Google)\s*:?\s*/i, '')
+                    .replace(/\([^)]*@[^)]*\)/g, '')
+                    .replace(/[^\s()<>"]+@[^\s()<>"]+\.[^\s()<>"]+/g, '')
+                    .replace(/[\(\),|•]+$/g, '')
+                    .trim();
+                nm = nm.split(',')[0].replace(/[:|]+$/g, '').trim();
+                if (nm.length > 0 && nm.length < 80) name = nm;
+            }
+            const innerImg = btn.querySelector('img');
+            if (innerImg && innerImg.src && innerImg.src.startsWith('https://') && innerImg.src.includes('googleusercontent.com')) {
+                avatar_url = innerImg.src;
+            }
+            if (name || email) break;
+        }
+        if (!avatar_url) {
+            const imgs = document.querySelectorAll(
+                '#avatar-btn img, yt-img-shadow#avatar img, img[src*="googleusercontent.com"]'
+            );
+            for (const img of imgs) {
+                const rect = img.getBoundingClientRect();
+                const sz = Math.max(rect.width || 0, rect.height || 0, img.naturalWidth || 0);
+                if (sz >= 16 && sz <= 200 && img.src && img.src.startsWith('https://') && img.src.includes('googleusercontent.com')) {
+                    avatar_url = img.src;
+                    break;
+                }
+            }
+        }
+        if (!name && !email && !avatar_url) return '';
+        if (avatar_url) {
+            avatar_url = avatar_url.replace(/=s\d+-/, '=s96-');
+        }
+        return JSON.stringify({ name, email, avatar_url });
+    })()"#;
+    let wide: Vec<u16> = script.encode_utf16().chain(Some(0)).collect();
+    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |hr, raw_json| {
+        if hr.is_ok() {
+            if let Ok(inner) = serde_json::from_str::<String>(&raw_json) {
+                if !inner.is_empty() {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&inner) {
+                        let name = val.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let email = val.get("email").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let avatar_url = val
+                            .get("avatar_url")
+                            .and_then(|v| v.as_str())
+                            .filter(|u| is_safe_google_avatar_url(u))
+                            .map(|s| s.to_string());
+                        if name.is_some() || email.is_some() || avatar_url.is_some() {
+                            let _ = proxy.send_event(AppEvent::GoogleAccountDetected {
+                                name,
+                                email,
+                                avatar_url,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = core.ExecuteScript(PCWSTR(wide.as_ptr()), &handler);
+    }
+}
+
+pub fn is_safe_google_avatar_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    host == "googleusercontent.com" || host.ends_with(".googleusercontent.com")
+}
+
+pub fn fetch_google_avatar_data_uri(raw_url: &str) -> Option<String> {
+    if !is_safe_google_avatar_url(raw_url) {
+        return None;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .timeout_global(Some(std::time::Duration::from_secs(8)))
+        .build()
+        .into();
+    let mut resp = agent.get(raw_url).call().ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    let bytes = resp.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()?;
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return None;
+    };
+    Some(format!("data:{mime};base64,{}", base64_encode(&bytes)))
+}
+
+pub fn pick_save_download_file(
+    owner_hwnd: isize,
+    default_dir: &Path,
+    default_name: &str,
+) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+        let title: Vec<u16> = "Simpan unduhan sebagai\0".encode_utf16().collect();
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
+        let dir_w: Vec<u16> = default_dir
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        if let Ok(folder_item) =
+            SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir_w.as_ptr()), None)
+        {
+            let _ = dialog.SetFolder(&folder_item);
+        }
+        let def_w: Vec<u16> = default_name.encode_utf16().chain(Some(0)).collect();
+        let _ = dialog.SetFileName(PCWSTR(def_w.as_ptr()));
+        let owner = if owner_hwnd != 0 {
+            Some(HWND(owner_hwnd as *mut _))
+        } else {
+            None
+        };
+        if dialog.Show(owner).is_err() {
+            return None;
+        }
+        let item = dialog.GetResult().ok()?;
+        let raw_pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw_pwstr.to_string().ok();
+        CoTaskMemFree(Some(raw_pwstr.0 as *const _));
+        path_str.map(PathBuf::from)
+    }
+}
+
+pub fn show_print_ui(webview: &WebView) {
+    if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+        if let Ok(core16) = core.cast::<ICoreWebView2_16>() {
+            unsafe {
+                let _ = core16.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER);
+            }
+        }
+    }
+}
+
+pub fn generate_secure_password(length: usize, include_symbols: bool) -> String {
+    let len = length.clamp(8, 64);
+    let charset: &[u8] = if include_symbols {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+?"
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    };
+    let mut random_bytes = vec![0u8; len];
+    let _ = unsafe {
+        BCryptGenRandom(None, &mut random_bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+    };
+    random_bytes
+        .into_iter()
+        .map(|b| charset[(b as usize) % charset.len()] as char)
+        .collect()
+}
+
+pub fn pick_save_html_file(owner_hwnd: isize, default_name: &str) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+        let title: Vec<u16> = "Ekspor Bookmark ke HTML\0".encode_utf16().collect();
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
+        let def_w: Vec<u16> = default_name.encode_utf16().chain(Some(0)).collect();
+        let _ = dialog.SetFileName(PCWSTR(def_w.as_ptr()));
+        let ext_w: Vec<u16> = "html\0".encode_utf16().collect();
+        let _ = dialog.SetDefaultExtension(PCWSTR(ext_w.as_ptr()));
+        if dialog.Show(Some(HWND(owner_hwnd as *mut _))).is_err() {
+            return None;
+        }
+        let item = dialog.GetResult().ok()?;
+        let raw_pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw_pwstr.to_string().ok();
+        CoTaskMemFree(Some(raw_pwstr.0 as *const _));
+        path_str.map(PathBuf::from)
+    }
+}
+
+pub fn window_contains_top_band(hwnd: isize, px: i32, py: i32) -> bool {
+    let h = HWND(hwnd as *mut _);
+    if !unsafe { IsWindowVisible(h) }.as_bool() {
+        return false;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(h, &mut rect) }.is_err() {
+        return false;
+    }
+    let top_band_bottom = rect.top + 180;
+    px >= rect.left && px <= rect.right && py >= rect.top && py <= top_band_bottom
 }
 
 pub fn is_cursor_inside_screen_rect(x: f64, y: f64, w: f64, h: f64) -> bool {
@@ -918,6 +2073,308 @@ pub fn is_cursor_inside_screen_rect(x: f64, y: f64, w: f64, h: f64) -> bool {
     let px = pt.x as f64;
     let py = pt.y as f64;
     px >= x && px <= x + w && py >= y && py <= y + h
+}
+
+const MYBROWSER_TAB_HOST_PROP: &str = "MyBrowserTabHost";
+const MYBROWSER_COPYDATA_MAGIC: usize = 0x4D59_4252_5441_4201;
+
+#[repr(C)]
+struct CopyDataStruct {
+    dw_data: usize,
+    cb_data: u32,
+    lp_data: *mut core::ffi::c_void,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MergeTabPayload {
+    url: String,
+    #[serde(default)]
+    private: bool,
+}
+
+thread_local! {
+    static TAB_MERGE_STATE: RefCell<HashMap<isize, (EventLoopProxy<AppEvent>, WNDPROC)>> =
+        RefCell::new(HashMap::new());
+    static WINDOW_BG_COLOR: RefCell<HashMap<isize, u32>> =
+        RefCell::new(HashMap::new());
+}
+
+pub fn set_window_bg_color(hwnd: isize, r: u8, g: u8, b: u8) {
+    let colorref = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+    WINDOW_BG_COLOR.with(|m| {
+        m.borrow_mut().insert(hwnd, colorref);
+    });
+}
+
+unsafe extern "system" fn tab_merge_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let key = hwnd.0 as isize;
+    if msg == WM_ERASEBKGND && wparam.0 != 0 {
+        let color = WINDOW_BG_COLOR.with(|m| m.borrow().get(&key).copied());
+        if let Some(rgb) = color {
+            unsafe {
+                let mut rect = RECT::default();
+                if GetClientRect(hwnd, &mut rect).is_ok() {
+                    let brush = CreateSolidBrush(COLORREF(rgb));
+                    if !brush.0.is_null() {
+                        FillRect(HDC(wparam.0 as *mut _), &rect, brush);
+                        let _ = DeleteObject(brush.into());
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+    }
+    if msg == WM_COPYDATA && lparam.0 != 0 {
+        let cds = unsafe { &*(lparam.0 as *const CopyDataStruct) };
+        if cds.dw_data == MYBROWSER_COPYDATA_MAGIC
+            && !cds.lp_data.is_null()
+            && cds.cb_data > 0
+            && cds.cb_data <= 64 * 1024
+        {
+            let slice = unsafe {
+                std::slice::from_raw_parts(cds.lp_data as *const u8, cds.cb_data as usize)
+            };
+            if let Ok(payload) = serde_json::from_slice::<MergeTabPayload>(slice) {
+                let lower = payload.url.trim().to_ascii_lowercase();
+                if !lower.starts_with("javascript:") && !lower.starts_with("vbscript:") {
+                    let proxy_opt = TAB_MERGE_STATE
+                        .with(|m| m.borrow().get(&key).map(|(p, _)| p.clone()));
+                    if let Some(proxy) = proxy_opt {
+                        let _ = proxy.send_event(AppEvent::MergeTabReceived {
+                            url: payload.url,
+                            private: payload.private,
+                        });
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+    }
+
+    let prev = TAB_MERGE_STATE.with(|m| {
+        if msg == WM_NCDESTROY {
+            WINDOW_BG_COLOR.with(|bg| {
+                bg.borrow_mut().remove(&key);
+            });
+            m.borrow_mut().remove(&key).map(|(_, p)| p)
+        } else {
+            m.borrow().get(&key).map(|(_, p)| *p)
+        }
+    });
+
+    if msg == WM_NCDESTROY {
+        let prop_w: Vec<u16> = MYBROWSER_TAB_HOST_PROP
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        unsafe {
+            let _ = RemovePropW(hwnd, PCWSTR(prop_w.as_ptr()));
+        }
+    }
+
+    if let Some(prev_proc) = prev {
+        unsafe { CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam) }
+    } else {
+        LRESULT(0)
+    }
+}
+
+pub fn install_tab_merge_hook(hwnd: isize, proxy: EventLoopProxy<AppEvent>) {
+    let h = HWND(hwnd as *mut _);
+    let prop_w: Vec<u16> = MYBROWSER_TAB_HOST_PROP
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        let _ = SetPropW(h, PCWSTR(prop_w.as_ptr()), Some(HANDLE(1 as *mut _)));
+        let prev_raw = SetWindowLongPtrW(h, GWLP_WNDPROC, tab_merge_wndproc as *const () as isize);
+        let prev: WNDPROC = core::mem::transmute(prev_raw);
+        TAB_MERGE_STATE.with(|m| {
+            m.borrow_mut().insert(hwnd, (proxy, prev));
+        });
+    }
+}
+
+struct EnumSearchCtx {
+    self_hwnd: isize,
+    drop_pt: Option<(i32, i32)>,
+    found: Option<isize>,
+}
+
+unsafe extern "system" fn enum_mybrowser_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = unsafe { &mut *(lparam.0 as *mut EnumSearchCtx) };
+    let candidate = hwnd.0 as isize;
+    if candidate == ctx.self_hwnd {
+        return BOOL(1);
+    }
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return BOOL(1);
+    }
+    let prop_w: Vec<u16> = MYBROWSER_TAB_HOST_PROP
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let prop = unsafe { GetPropW(hwnd, PCWSTR(prop_w.as_ptr())) };
+    if prop.0.is_null() {
+        return BOOL(1);
+    }
+    if let Some((px, py)) = ctx.drop_pt {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+            // Match the target window's top bar band (tab strip + toolbar area) so
+            // dragging down onto empty content still tears off cleanly into a new window.
+            let top_band_bottom = rect.top + 180;
+            if px >= rect.left && px <= rect.right && py >= rect.top && py <= top_band_bottom {
+                ctx.found = Some(candidate);
+                return BOOL(0);
+            }
+        }
+        return BOOL(1);
+    }
+    ctx.found = Some(candidate);
+    BOOL(0)
+}
+
+pub fn find_other_mybrowser_window(self_hwnd: isize, drop_pt: Option<(i32, i32)>) -> Option<isize> {
+    let mut ctx = EnumSearchCtx {
+        self_hwnd,
+        drop_pt,
+        found: None,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_mybrowser_windows),
+            LPARAM(&mut ctx as *mut _ as isize),
+        );
+    }
+    ctx.found
+}
+
+fn profile_prop_name(profile_id: &str) -> Vec<u16> {
+    format!("MyBrowserProfile_{profile_id}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect()
+}
+
+pub fn mark_profile_window(hwnd: isize, profile_id: &str) {
+    let prop_w = profile_prop_name(profile_id);
+    unsafe {
+        let _ = SetPropW(
+            HWND(hwnd as *mut _),
+            PCWSTR(prop_w.as_ptr()),
+            Some(HANDLE(1 as *mut _)),
+        );
+    }
+}
+
+struct ProfileSearchCtx {
+    prop_w: Vec<u16>,
+    found: Option<isize>,
+}
+
+unsafe extern "system" fn enum_profile_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = unsafe { &mut *(lparam.0 as *mut ProfileSearchCtx) };
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return BOOL(1);
+    }
+    let prop = unsafe { GetPropW(hwnd, PCWSTR(ctx.prop_w.as_ptr())) };
+    if !prop.0.is_null() {
+        ctx.found = Some(hwnd.0 as isize);
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+pub fn find_profile_window(profile_id: &str) -> Option<isize> {
+    let mut ctx = ProfileSearchCtx {
+        prop_w: profile_prop_name(profile_id),
+        found: None,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_profile_windows),
+            LPARAM(&mut ctx as *mut _ as isize),
+        );
+    }
+    ctx.found
+}
+
+pub struct InstanceLock(HANDLE);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() && !self.0.0.is_null() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// Acquires an atomic per-profile Win32 kernel mutex (`Local\MyBrowser_Profile_<id>`).
+/// Returns `None` immediately if another process for this profile is already starting or running.
+pub fn acquire_profile_instance_lock(profile_id: &str) -> Option<InstanceLock> {
+    let name: Vec<u16> = format!("Local\\MyBrowser_Profile_{profile_id}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            return None;
+        }
+        Some(InstanceLock(handle))
+    }
+}
+
+pub fn focus_existing_window(hwnd: isize) {
+    let h = HWND(hwnd as *mut _);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(h, SW_SHOW);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+pub fn send_merge_tab(self_hwnd: isize, target_hwnd: isize, url: &str, private: bool) -> bool {
+    let Ok(json) = serde_json::to_vec(&MergeTabPayload {
+        url: url.to_string(),
+        private,
+    }) else {
+        return false;
+    };
+    let cds = CopyDataStruct {
+        dw_data: MYBROWSER_COPYDATA_MAGIC,
+        cb_data: json.len() as u32,
+        lp_data: json.as_ptr() as *mut core::ffi::c_void,
+    };
+    let target = HWND(target_hwnd as *mut _);
+    let res = unsafe {
+        SendMessageW(
+            target,
+            WM_COPYDATA,
+            Some(WPARAM(self_hwnd as usize)),
+            Some(LPARAM(&cds as *const _ as isize)),
+        )
+    };
+    if res.0 == 1 {
+        unsafe {
+            let _ = SetForegroundWindow(target);
+        }
+        true
+    } else {
+        false
+    }
 }
 
 pub fn get_webview2_version() -> Option<String> {
@@ -1343,8 +2800,10 @@ fn map_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutA
 
     if alt && !ctrl && !shift {
         return match vk {
-            0x25 => Some(ShortcutAction::Back),    // Alt+Left
-            0x27 => Some(ShortcutAction::Forward), // Alt+Right
+            0x25 => Some(ShortcutAction::Back),       // Alt+Left
+            0x27 => Some(ShortcutAction::Forward),    // Alt+Right
+            0x52 => Some(ShortcutAction::ReaderMode), // Alt+R
+            0x54 => Some(ShortcutAction::Translate),  // Alt+T
             _ => None,
         };
     }
@@ -1355,6 +2814,7 @@ fn map_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutA
                 0x54 => Some(ShortcutAction::ReopenClosedTab),    // Ctrl+Shift+T
                 0x4E => Some(ShortcutAction::NewPrivateTab),      // Ctrl+Shift+N
                 0x42 => Some(ShortcutAction::ToggleBookmarksBar), // Ctrl+Shift+B
+                0x53 => Some(ShortcutAction::Screenshot),         // Ctrl+Shift+S
                 0x09 => Some(ShortcutAction::PrevTab),            // Ctrl+Shift+Tab
                 0x49 => Some(ShortcutAction::ToggleDevTools),     // Ctrl+Shift+I
                 _ => None,
@@ -1364,8 +2824,11 @@ fn map_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutA
             0x54 => Some(ShortcutAction::NewTab),         // T
             0x57 => Some(ShortcutAction::CloseTab),       // W
             0x4C => Some(ShortcutAction::FocusOmnibox),   // L
+            0x4B => Some(ShortcutAction::CommandPalette), // K
+            0x50 => Some(ShortcutAction::Print),          // P
             0x52 => Some(ShortcutAction::Reload),         // R
             0x44 => Some(ShortcutAction::ToggleBookmark), // D
+            0x46 => Some(ShortcutAction::Find),           // F
             0x48 => Some(ShortcutAction::OpenHistory),    // H
             0x4A => Some(ShortcutAction::OpenDownloads),  // J
             0x09 => Some(ShortcutAction::NextTab),        // Tab
@@ -1443,5 +2906,12 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn validates_google_avatar_urls() {
+        assert!(super::is_safe_google_avatar_url("https://lh3.googleusercontent.com/a/abc=s96-c"));
+        assert!(!super::is_safe_google_avatar_url("http://lh3.googleusercontent.com/a/abc"));
+        assert!(!super::is_safe_google_avatar_url("https://evil.example/googleusercontent.com/a.png"));
     }
 }

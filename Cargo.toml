@@ -1,6 +1,6 @@
 [package]
 name = "mybrowser"
-version = "0.1.0"
+version = "0.6.0"
 edition = "2024"
 
 [dependencies]
@@ -17,6 +17,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

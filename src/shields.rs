@@ -917,7 +917,7 @@ mod tests {
     #[test]
     #[ignore]
     fn downloads_and_loads_brave_scriptlets_for_youtube() {
-        let dir = crate::storage::AppPaths::discover().shields_cache_dir;
+        let dir = crate::storage::AppPaths::discover_for_profile("default").shields_cache_dir;
         let (status, ts) = ShieldsEngine::download_filter_lists(&dir, "")
             .expect("live Brave/uBO download failed");
         println!("DOWNLOAD OK: {status} ts={ts}");

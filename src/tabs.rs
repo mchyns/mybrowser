@@ -1,12 +1,15 @@
-use crate::downloads::{resolve_destination, suggest_filename_from_url};
-use crate::events::{AppEvent, INTERNAL_SCHEME, InternalPage, TabSummary};
+use crate::events::{AppEvent, INTERNAL_SCHEME, InternalPage, TabGroupSummary, TabSummary};
 use crate::omnibox::{display_url, extract_host, parse_internal_url};
 use crate::protocols::handle_internal_request;
-use crate::webview_win::{SharedShields, attach_tab_hooks, set_memory_usage_low};
+use crate::webview_win::{
+    SharedDownloads, SharedPermissions, SharedShields, attach_tab_hooks, resume_tab,
+    set_memory_usage_low,
+};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -21,6 +24,14 @@ pub struct ClosedTabEntry {
     pub is_private: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct TabGroup {
+    pub id: u64,
+    pub name: String,
+    pub color: String,
+    pub collapsed: bool,
+}
+
 pub struct Tab {
     pub id: u64,
     pub title: String,
@@ -31,6 +42,12 @@ pub struct Tab {
     pub can_go_forward: bool,
     pub is_private: bool,
     pub is_internal: bool,
+    pub pinned: bool,
+    pub playing_audio: bool,
+    pub muted: bool,
+    pub sleeping: bool,
+    pub group_id: Option<u64>,
+    pub last_active_at: Instant,
     pub blocked_count: u64,
     pub recent_blocked: VecDeque<String>,
     pub zoom_factor: f64,
@@ -59,6 +76,11 @@ impl Tab {
             is_internal: self.is_internal,
             shields_enabled,
             blocked_count: self.blocked_count,
+            pinned: self.pinned,
+            playing_audio: self.playing_audio,
+            muted: self.muted,
+            sleeping: self.sleeping,
+            group_id: self.group_id,
         }
     }
 
@@ -84,14 +106,20 @@ pub struct TabCreateParams<'a> {
     pub web_context: &'a mut WebContext,
     pub proxy: EventLoopProxy<AppEvent>,
     pub shields: SharedShields,
+    pub downloads: SharedDownloads,
+    pub permissions: SharedPermissions,
+    pub ask_download_location: Arc<AtomicBool>,
     pub downloads_dir: PathBuf,
     pub next_download_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct TabManager {
     tabs: Vec<Tab>,
+    groups: Vec<TabGroup>,
     active_id: Option<u64>,
+    split_secondary_id: Option<u64>,
     next_id: u64,
+    next_group_id: u64,
     closed_tabs: Vec<ClosedTabEntry>,
     spare_newtab: Option<(WebView, Arc<AtomicU64>)>,
 }
@@ -100,8 +128,11 @@ impl TabManager {
     pub fn new() -> Self {
         Self {
             tabs: Vec::new(),
+            groups: Vec::new(),
             active_id: None,
+            split_secondary_id: None,
             next_id: 1,
+            next_group_id: 1,
             closed_tabs: Vec::new(),
             spare_newtab: None,
         }
@@ -118,6 +149,9 @@ impl TabManager {
         web_context: &mut WebContext,
         proxy: EventLoopProxy<AppEvent>,
         shields: SharedShields,
+        downloads: SharedDownloads,
+        permissions: SharedPermissions,
+        ask_download_location: Arc<AtomicBool>,
         downloads_dir: PathBuf,
         next_download_id: Arc<AtomicU64>,
     ) {
@@ -135,6 +169,9 @@ impl TabManager {
             web_context,
             proxy,
             shields,
+            downloads,
+            permissions,
+            ask_download_location,
             downloads_dir,
             next_download_id,
         ) {
@@ -143,6 +180,263 @@ impl TabManager {
             crate::webview_win::navigate_webview(&wv, &InternalPage::NewTab.webview_url());
             self.spare_newtab = Some((wv, slot_id));
         }
+    }
+
+    pub fn groups_summary(&self) -> Vec<TabGroupSummary> {
+        self.groups
+            .iter()
+            .filter(|g| self.tabs.iter().any(|t| t.group_id == Some(g.id)))
+            .map(|g| TabGroupSummary {
+                id: g.id,
+                name: g.name.clone(),
+                color: g.color.clone(),
+                collapsed: g.collapsed,
+            })
+            .collect()
+    }
+
+    pub fn split_secondary_id(&self) -> Option<u64> {
+        self.split_secondary_id
+    }
+
+    pub fn set_split_secondary(&mut self, id: Option<u64>) {
+        if let Some(sid) = id {
+            if self.active_id == Some(sid) || !self.tabs.iter().any(|t| t.id == sid) {
+                return;
+            }
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == sid) {
+                resume_tab(&t.webview);
+                t.sleeping = false;
+                t.last_active_at = Instant::now();
+            }
+        }
+        self.split_secondary_id = id;
+    }
+
+    pub fn toggle_pin_tab(&mut self, id: u64) {
+        if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            let next = !self.tabs[pos].pinned;
+            self.tabs[pos].pinned = next;
+            let tab = self.tabs.remove(pos);
+            if next {
+                let insert_at = self.tabs.iter().position(|t| !t.pinned).unwrap_or(self.tabs.len());
+                self.tabs.insert(insert_at, tab);
+            } else {
+                let insert_at = self.tabs.iter().position(|t| !t.pinned).unwrap_or(self.tabs.len());
+                self.tabs.insert(insert_at, tab);
+            }
+        }
+    }
+
+    pub fn create_group(&mut self, tab_id: u64, name: String, color: String) -> u64 {
+        let gid = self.next_group_id;
+        self.next_group_id += 1;
+        let clean_name = if name.trim().is_empty() {
+            format!("Grup {gid}")
+        } else {
+            name.trim().to_string()
+        };
+        let clean_color = if color.trim().is_empty() {
+            "blue".to_string()
+        } else {
+            color.trim().to_string()
+        };
+        self.groups.push(TabGroup {
+            id: gid,
+            name: clean_name,
+            color: clean_color,
+            collapsed: false,
+        });
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            t.group_id = Some(gid);
+        }
+        gid
+    }
+
+    pub fn add_to_group(&mut self, tab_id: u64, group_id: u64) {
+        if self.groups.iter().any(|g| g.id == group_id) {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                t.group_id = Some(group_id);
+            }
+        }
+    }
+
+    pub fn remove_from_group(&mut self, tab_id: u64) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            t.group_id = None;
+        }
+        self.prune_empty_groups();
+    }
+
+    pub fn toggle_group_collapse(&mut self, group_id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group_id) {
+            g.collapsed = !g.collapsed;
+        }
+    }
+
+    fn prune_empty_groups(&mut self) {
+        self.groups
+            .retain(|g| self.tabs.iter().any(|t| t.group_id == Some(g.id)));
+    }
+
+    pub fn close_other_tabs(&mut self, keep_id: u64) {
+        let to_close: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|t| t.id != keep_id && !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        for id in to_close {
+            self.close_tab(id);
+        }
+    }
+
+    pub fn close_tabs_right(&mut self, pivot_id: u64) {
+        let Some(pos) = self.tabs.iter().position(|t| t.id == pivot_id) else {
+            return;
+        };
+        let to_close: Vec<u64> = self
+            .tabs
+            .iter()
+            .skip(pos + 1)
+            .filter(|t| !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        for id in to_close {
+            self.close_tab(id);
+        }
+    }
+
+    pub fn close_duplicate_tabs(&mut self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        let mut to_close = Vec::new();
+        for tab in &self.tabs {
+            let key = tab.url.trim_end_matches('/').to_ascii_lowercase();
+            if !seen.insert(key) && !tab.pinned {
+                to_close.push(tab.id);
+            }
+        }
+        let count = to_close.len();
+        for id in to_close {
+            self.close_tab(id);
+        }
+        count
+    }
+
+    pub fn auto_group_by_domain(&mut self) -> usize {
+        let mut by_host: std::collections::HashMap<String, Vec<u64>> =
+            std::collections::HashMap::new();
+        for tab in &self.tabs {
+            if tab.is_internal || tab.pinned {
+                continue;
+            }
+            if let Some(host) = extract_host(&tab.url) {
+                by_host.entry(host).or_default().push(tab.id);
+            }
+        }
+        let palette = ["blue", "emerald", "amber", "rose", "violet", "slate"];
+        let mut color_idx = self.groups.len();
+        let mut created = 0usize;
+        let mut hosts: Vec<(String, Vec<u64>)> = by_host
+            .into_iter()
+            .filter(|(_, ids)| ids.len() >= 2)
+            .collect();
+        hosts.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (host, ids) in hosts {
+            let short = host
+                .trim_start_matches("www.")
+                .split('.')
+                .next()
+                .unwrap_or(&host);
+            let name = {
+                let mut ch = short.chars();
+                match ch.next() {
+                    Some(c) => format!("{}{}", c.to_ascii_uppercase(), ch.as_str()),
+                    None => host.clone(),
+                }
+            };
+            let gid = if let Some(g) = self.groups.iter().find(|g| g.name.eq_ignore_ascii_case(&name)) {
+                g.id
+            } else {
+                let color = palette[color_idx % palette.len()].to_string();
+                color_idx += 1;
+                created += 1;
+                self.create_group(ids[0], name, color)
+            };
+            for tid in ids {
+                self.add_to_group(tid, gid);
+            }
+        }
+        created
+    }
+
+    pub fn move_tab(&mut self, id: u64, to_index: usize) {
+        let Some(from_pos) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let is_pinned = self.tabs[from_pos].pinned;
+        let pinned_count = self.tabs.iter().filter(|t| t.pinned).count();
+        let (min_idx, max_idx) = if is_pinned {
+            (0, pinned_count.saturating_sub(1))
+        } else {
+            (pinned_count, self.tabs.len().saturating_sub(1))
+        };
+        let target = to_index.clamp(min_idx, max_idx);
+        if target == from_pos {
+            return;
+        }
+        let tab = self.tabs.remove(from_pos);
+        self.tabs.insert(target, tab);
+    }
+
+    /// Removes and returns the LIVE `Tab` (preserving its WebView2 controller and page state)
+    /// so it can be reparented into another window with zero reload.
+    pub fn take_tab(&mut self, id: u64, allow_last: bool) -> Option<Tab> {
+        if !allow_last && self.tabs.len() <= 1 {
+            return None;
+        }
+        let pos = self.tabs.iter().position(|t| t.id == id)?;
+        let removed = self.tabs.remove(pos);
+        if self.split_secondary_id == Some(id) {
+            self.split_secondary_id = None;
+        }
+        self.prune_empty_groups();
+        if self.tabs.is_empty() {
+            self.active_id = None;
+        } else if self.active_id == Some(id) {
+            let next_idx = pos.min(self.tabs.len() - 1);
+            let next_id = self.tabs[next_idx].id;
+            self.switch_to(next_id);
+        }
+        Some(removed)
+    }
+
+    /// Inserts an already-live reparented `Tab` and activates it without recreating or reloading its WebView2.
+    pub fn insert_existing_tab(&mut self, mut tab: Tab) {
+        tab.group_id = None;
+        tab.pinned = false;
+        tab.last_active_at = Instant::now();
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.switch_to(id);
+    }
+
+    pub fn remove_tab_force_no_undo(&mut self, id: u64) -> Option<(String, bool)> {
+        let pos = self.tabs.iter().position(|t| t.id == id)?;
+        let removed = self.tabs.remove(pos);
+        if self.split_secondary_id == Some(id) {
+            self.split_secondary_id = None;
+        }
+        self.prune_empty_groups();
+        if self.tabs.is_empty() {
+            self.active_id = None;
+        } else if self.active_id == Some(id) {
+            let next_idx = pos.min(self.tabs.len() - 1);
+            let next_id = self.tabs[next_idx].id;
+            self.switch_to(next_id);
+        }
+        Some((removed.url, removed.is_private))
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -215,6 +509,9 @@ impl TabManager {
                     params.web_context,
                     params.proxy,
                     params.shields,
+                    params.downloads,
+                    params.permissions,
+                    params.ask_download_location,
                     params.downloads_dir,
                     params.next_download_id,
                 )?;
@@ -233,6 +530,9 @@ impl TabManager {
                 params.web_context,
                 params.proxy,
                 params.shields.clone(),
+                params.downloads,
+                params.permissions,
+                params.ask_download_location,
                 params.downloads_dir,
                 params.next_download_id,
             )?;
@@ -255,6 +555,12 @@ impl TabManager {
             can_go_forward: false,
             is_private: params.is_private,
             is_internal,
+            pinned: false,
+            playing_audio: false,
+            muted: false,
+            sleeping: false,
+            group_id: None,
+            last_active_at: Instant::now(),
             blocked_count: 0,
             recent_blocked: VecDeque::new(),
             zoom_factor: 1.0,
@@ -275,6 +581,9 @@ impl TabManager {
         web_context: &mut WebContext,
         proxy: EventLoopProxy<AppEvent>,
         shields: SharedShields,
+        downloads: SharedDownloads,
+        permissions: SharedPermissions,
+        ask_download_location: Arc<AtomicBool>,
         downloads_dir: PathBuf,
         next_download_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<(), String> {
@@ -299,10 +608,13 @@ impl TabManager {
                 web_context,
                 proxy,
                 shields.clone(),
+                downloads,
+                permissions,
+                ask_download_location,
                 downloads_dir,
                 next_download_id,
             )?;
-            if self.active_id != Some(id) {
+            if self.active_id != Some(id) && self.split_secondary_id != Some(id) {
                 let _ = new_wv.set_visible(false);
                 set_memory_usage_low(&new_wv, true);
             }
@@ -320,6 +632,10 @@ impl TabManager {
             tab.loading = !target_is_internal;
             tab.can_go_back = false;
             tab.can_go_forward = false;
+            tab.playing_audio = false;
+            tab.muted = false;
+            tab.sleeping = false;
+            tab.last_active_at = Instant::now();
             tab.reset_blocked();
             if let Some(page) = parse_internal_url(&target_url) {
                 tab.title = page.title().to_string();
@@ -328,6 +644,9 @@ impl TabManager {
         }
 
         let tab = &mut self.tabs[pos];
+        resume_tab(&tab.webview);
+        tab.sleeping = false;
+        tab.last_active_at = Instant::now();
         let prev_host = extract_host(&tab.url);
         let next_host = extract_host(&target_url);
         if prev_host != next_host {
@@ -347,17 +666,30 @@ impl TabManager {
         if !self.tabs.iter().any(|t| t.id == id) {
             return;
         }
+        if self.split_secondary_id == Some(id) {
+            self.split_secondary_id = self.active_id.filter(|&a| a != id);
+        }
         self.active_id = Some(id);
-        for tab in &self.tabs {
-            let is_active = tab.id == id;
-            let _ = tab.webview.set_visible(is_active);
-            set_memory_usage_low(&tab.webview, !is_active);
+        let sec = self.split_secondary_id;
+        for tab in &mut self.tabs {
+            let is_vis = tab.id == id || sec == Some(tab.id);
+            if is_vis {
+                resume_tab(&tab.webview);
+                tab.sleeping = false;
+                tab.last_active_at = Instant::now();
+            }
+            let _ = tab.webview.set_visible(is_vis);
+            set_memory_usage_low(&tab.webview, !is_vis);
         }
     }
 
     pub fn close_tab(&mut self, id: u64) -> Option<u64> {
         let pos = self.tabs.iter().position(|t| t.id == id)?;
         let removed = self.tabs.remove(pos);
+        if self.split_secondary_id == Some(id) {
+            self.split_secondary_id = None;
+        }
+        self.prune_empty_groups();
         if !removed.is_private && parse_internal_url(&removed.url) != Some(InternalPage::NewTab) {
             self.closed_tabs.push(ClosedTabEntry {
                 url: removed.url,
@@ -411,8 +743,43 @@ impl TabManager {
     }
 
     pub fn resize_all(&self, bounds: Rect) {
+        let sec = self.split_secondary_id;
+        let active = self.active_id;
+        if let (Some(aid), Some(sid)) = (active, sec) {
+            if aid != sid
+                && self.tabs.iter().any(|t| t.id == aid)
+                && self.tabs.iter().any(|t| t.id == sid)
+            {
+                let pos = bounds.position.to_logical::<f64>(1.0);
+                let sz = bounds.size.to_logical::<f64>(1.0);
+                let gap = 4.0;
+                let half_w = ((sz.width - gap) / 2.0).max(1.0);
+                let left = Rect {
+                    position: LogicalPosition::new(pos.x, pos.y).into(),
+                    size: LogicalSize::new(half_w, sz.height).into(),
+                };
+                let right = Rect {
+                    position: LogicalPosition::new(pos.x + half_w + gap, pos.y).into(),
+                    size: LogicalSize::new(half_w, sz.height).into(),
+                };
+                for tab in &self.tabs {
+                    if tab.id == aid {
+                        let _ = tab.webview.set_bounds(left);
+                        let _ = tab.webview.set_visible(true);
+                    } else if tab.id == sid {
+                        let _ = tab.webview.set_bounds(right);
+                        let _ = tab.webview.set_visible(true);
+                    } else {
+                        let _ = tab.webview.set_bounds(bounds);
+                        let _ = tab.webview.set_visible(false);
+                    }
+                }
+                return;
+            }
+        }
         for tab in &self.tabs {
             let _ = tab.webview.set_bounds(bounds);
+            let _ = tab.webview.set_visible(active == Some(tab.id));
         }
     }
 
@@ -440,6 +807,9 @@ impl TabManager {
             params.web_context,
             params.proxy,
             params.shields.clone(),
+            params.downloads,
+            params.permissions,
+            params.ask_download_location,
             params.downloads_dir,
             params.next_download_id,
         )?;
@@ -460,6 +830,12 @@ impl TabManager {
             can_go_forward: false,
             is_private: params.is_private,
             is_internal,
+            pinned: false,
+            playing_audio: false,
+            muted: false,
+            sleeping: false,
+            group_id: None,
+            last_active_at: Instant::now(),
             blocked_count: 0,
             recent_blocked: VecDeque::new(),
             zoom_factor: 1.0,
@@ -481,7 +857,7 @@ pub fn content_bounds(width: f64, height: f64, chrome_height: f64, sidebar_width
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_tab_webview(
+pub(crate) fn build_tab_webview(
     tab_id_cell: Arc<AtomicU64>,
     window: &Window,
     bounds: Rect,
@@ -491,6 +867,9 @@ fn build_tab_webview(
     web_context: &mut WebContext,
     proxy: EventLoopProxy<AppEvent>,
     shields: SharedShields,
+    downloads: SharedDownloads,
+    permissions: SharedPermissions,
+    ask_download_location: Arc<AtomicBool>,
     downloads_dir: PathBuf,
     next_download_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<WebView, String> {
@@ -574,57 +953,6 @@ fn build_tab_webview(
                 NewWindowResponse::Deny
             }
         })
-        .with_download_started_handler({
-            let proxy_dl = proxy.clone();
-            let dl_dir = downloads_dir.clone();
-            let id_gen = next_download_id.clone();
-            move |url, path| {
-                // Route Chrome Web Store CRX downloads straight into our safe local CRX installer.
-                let lower = url.to_ascii_lowercase();
-                if lower.contains("clients2.google.com/service/update2/crx")
-                    || lower.contains("clients2.googleusercontent.com/crx/")
-                {
-                    if let Some(ext_id) = extract_crx_id_from_download_url(&url) {
-                        let _ = proxy_dl.send_event(AppEvent::UiCommandFromChrome(
-                            serde_json::json!({
-                                "type": "install_extension_from_store",
-                                "input": ext_id
-                            })
-                            .to_string(),
-                        ));
-                        return false;
-                    }
-                }
-
-                let hinted = path.file_name().and_then(|n| n.to_str());
-                let filename = suggest_filename_from_url(&url, hinted);
-                let dest = resolve_destination(&dl_dir, &filename);
-                let final_name = dest
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("download")
-                    .to_string();
-                *path = dest.clone();
-                let id = id_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let _ = proxy_dl.send_event(AppEvent::DownloadStarted {
-                    id,
-                    url,
-                    path: dest,
-                    filename: final_name,
-                });
-                true
-            }
-        })
-        .with_download_completed_handler({
-            let proxy_dl = proxy.clone();
-            move |url, path, success| {
-                let _ = proxy_dl.send_event(AppEvent::DownloadCompleted {
-                    url,
-                    path,
-                    success,
-                });
-            }
-        })
     };
 
     builder = builder.with_bounds(bounds).with_focused(focused);
@@ -633,25 +961,20 @@ fn build_tab_webview(
         .build_as_child(window)
         .map_err(|e| format!("Gagal membuat tab WebView2: {e}"))?;
 
-    if let Err(err) = attach_tab_hooks(&webview, tab_id_cell, proxy, shields, is_internal) {
+    if let Err(err) = attach_tab_hooks(
+        &webview,
+        tab_id_cell,
+        proxy,
+        shields,
+        downloads,
+        permissions,
+        ask_download_location,
+        downloads_dir,
+        next_download_id,
+        is_internal,
+    ) {
         eprintln!("mybrowser: warning attaching WebView2 hooks: {err}");
     }
 
     Ok(webview)
-}
-
-fn extract_crx_id_from_download_url(raw_url: &str) -> Option<String> {
-    let parsed = url::Url::parse(raw_url).ok()?;
-    for (k, v) in parsed.query_pairs() {
-        if k == "x" {
-            for part in v.split('&') {
-                if let Some(id_raw) = part.strip_prefix("id=") {
-                    if let Some(id) = crate::extensions::extract_extension_id(id_raw) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-    }
-    None
 }

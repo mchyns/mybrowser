@@ -37,22 +37,19 @@ jobs:
           cat <<'EOF' > release-notes.md
           ## MyBrowser untuk Windows (10/11)
 
-          Installer mandiri 1 file (`mybrowser-setup.exe`, ~5,9 MB) tanpa perlu Admin/UAC.
+          Installer GUI mandiri 1 file (`mybrowser-setup.exe`, ~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi dan tema gelap/terang otomatis.
 
           ### Cara Install
           1. Unduh **`mybrowser-setup.exe`** pada bagian **Assets** di bawah.
-          2. Jalankan file tersebut lalu klik **Yes**.
+          2. Jalankan file tersebut, pilih lokasi instalasi jika ingin mengubahnya lewat **Ubah...**, atur pilihan shortcut, lalu klik **Pasang Sekarang**.
              - Jika muncul peringatan Windows SmartScreen (karena build lokal belum di-code-sign), pilih **More info -> Run anyway**.
              - Memerlukan **Microsoft Edge WebView2 Runtime** (otomatis dicek oleh installer).
 
-          ### Fitur Utama
-          - Rust + WebView2 cepat & ringan (standby tab baru instan + mode hemat memori)
-          - **Perisai Privasi (Shields)**: blokir iklan & pelacak dengan 6 paket filter/scriptlet Brave/uBO/EasyList + pembersihan metadata iklan YouTube
-          - **Ekstensi MV3 & Chrome Web Store**: tombol puzzle ala Chrome/Brave (pin ke toolbar, popup ekstensi), tombol `+ Pasang` otomatis saat membuka Chrome Web Store, dukungan CRX2/CRX3 & update
-          - **Sidebar kanan global** di semua situs + tombol `+` **Tambahkan ke Sidebar**
-          - **Tab hover card** dengan penggunaan RAM asli per tab
-          - **DNS Aman (DoH)** (Default sistem, Cloudflare, Google, Quad9, AdGuard DNS, atau Kustom HTTPS)
-          - Tema Light/Dark/System tersinkronisasi ke situs web & pencarian default Google (pilihan Brave Search & DuckDuckGo tetap ada)
+          ### Perubahan Utama di v0.6.0
+          - **Installer GUI modern**: menggantikan dialog standar dengan jendela setup branded (pemilih folder instalasi, opsi shortcut Desktop/Start Menu/buka setelah selesai, progress bar real-time, cek WebView2, serta uninstaller dinamis sesuai folder custom).
+          - **Multi-profil bersamaan**: membuka profil lain tidak lagi menutup jendela profil yang sedang aktif; duplikat profil yang sama tetap dicegah lewat mutex per-profil.
+          - **Transisi jendela mulus**: menghilangkan flash putih saat startup dan tutup jendela (`WM_ERASEBKGND` sesuai tema + reveal saat siap).
+          - **Fitur lengkap sejak v0.1.0**: Shields (`adblock-rust` + Brave/uBO/EasyList + YouTube scriptlets), ekstensi MV3 & Chrome Web Store, Tab Groups, Split View, drag tear-off/merge tanpa reload, Command Palette (`Ctrl+K`), Reader Mode (`Alt+R`), Screenshot (`Ctrl+Shift+S`), PiP, Workspaces, Password Vault (DPAPI), Download Save-As + notifikasi selesai, Print/PDF (`Ctrl+P`), Site Permissions, DNS Aman (termasuk OpenDNS), dan Translate (`Alt+T`).
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

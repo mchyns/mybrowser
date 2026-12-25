@@ -15,6 +15,8 @@
         <a href="http://mybrowser.localhost/history" data-page-link="history">Riwayat</a>
         <a href="http://mybrowser.localhost/downloads" data-page-link="downloads">Unduhan</a>
         <a href="http://mybrowser.localhost/extensions" data-page-link="extensions">Ekstensi</a>
+        <a href="http://mybrowser.localhost/workspaces" data-page-link="workspaces">Workspace</a>
+        <a href="http://mybrowser.localhost/passwords" data-page-link="passwords">Sandi</a>
         <a href="http://mybrowser.localhost/settings" data-page-link="settings" aria-current="page">Pengaturan</a>
       </nav>
 
@@ -66,6 +68,93 @@
               <div class="muted">Bilah tipis di bawah omnibox (pintasan Ctrl+Shift+B).</div>
             </div>
             <input id="opt-bm-bar" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-ask-dl" class="setting-label">Tanyakan lokasi simpan sebelum mengunduh</label>
+              <div class="muted">Membuka dialog Simpan Sebagai agar Anda bisa memilih folder tujuan setiap kali mengunduh.</div>
+            </div>
+            <input id="opt-ask-dl" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-ntp-stats" class="setting-label">Tampilkan kartu statistik di Tab Baru</label>
+              <div class="muted">Menampilkan kartu Statistik dan Shields di bagian bawah halaman Tab Baru.</div>
+            </div>
+            <input id="opt-ntp-stats" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <span class="setting-label">Wallpaper Tab Baru</span>
+              <div class="muted">Pilih gambar lokal (PNG/JPG/WEBP, maks. 8 MB) atau kembalikan ke bawaan.</div>
+            </div>
+            <div class="record-actions">
+              <button id="btn-pick-wallpaper" class="secondary-btn" type="button">Pilih gambar</button>
+              <button id="btn-reset-wallpaper" class="row-btn" type="button">Reset</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="opt-sleeping" class="setting-label">Sleeping Tabs otomatis</label>
+              <div class="muted">Menidurkan tab latar belakang yang lama tidak dipakai agar hemat RAM.</div>
+            </div>
+            <div class="record-actions">
+              <select id="opt-sleep-mins" class="field-select" aria-label="Waktu tunggu tidur tab">
+                <option value="5">5 menit</option>
+                <option value="10">10 menit</option>
+                <option value="15">15 menit</option>
+                <option value="30">30 menit</option>
+              </select>
+              <input id="opt-sleeping" class="checkbox-input" type="checkbox" />
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Mesin Pencari Kustom (Keyword Omnibox)</h2>
+          <p class="muted">Ketik kata kunci diikuti spasi di omnibox (contoh: <code>@yt rust</code> atau <code>@gh mybrowser</code>).</p>
+          <form id="custom-search-form" class="inline-form">
+            <input id="cs-name" class="field-input" type="text" placeholder="Nama (mis. StackOverflow)" required />
+            <input id="cs-keyword" class="field-input" type="text" placeholder="Keyword (mis. @so)" required />
+            <input id="cs-url" class="field-input" type="url" placeholder="https://contoh.com/search?q=%s" required />
+            <button type="submit" class="primary-btn">Tambah</button>
+          </form>
+          <p id="cs-feedback" class="muted" role="status" aria-live="polite"></p>
+          <div id="custom-search-list" class="record-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Pembaruan &amp; Data Browsing</h2>
+          <div class="setting-row">
+            <div>
+              <label for="opt-check-updates" class="setting-label">Cek pembaruan otomatis dari GitHub Releases</label>
+              <div id="update-status-text" class="muted" role="status" aria-live="polite">Memeriksa versi...</div>
+            </div>
+            <div class="record-actions">
+              <button id="btn-check-updates" class="secondary-btn" type="button">Cek sekarang</button>
+              <button id="btn-download-update" class="primary-btn hidden" type="button">Unduh pembaruan</button>
+              <input id="opt-check-updates" class="checkbox-input" type="checkbox" />
+            </div>
+          </div>
+
+          <div class="setting-stack">
+            <span class="setting-label">Hapus data browsing</span>
+            <div class="inline-form">
+              <select id="clear-range" class="field-select" aria-label="Rentang waktu">
+                <option value="1h">1 jam terakhir</option>
+                <option value="24h">24 jam terakhir</option>
+                <option value="7d">7 hari terakhir</option>
+                <option value="all">Semua waktu</option>
+              </select>
+              <label class="muted"><input id="clear-chk-history" type="checkbox" checked /> Riwayat</label>
+              <label class="muted"><input id="clear-chk-site" type="checkbox" /> Cache &amp; Cookie</label>
+              <button id="btn-clear-data" class="danger-btn" type="button">Hapus data</button>
+            </div>
+            <p id="clear-data-status" class="muted" role="status" aria-live="polite"></p>
           </div>
         </section>
 
@@ -131,6 +220,8 @@
               <option value="cloudflare">Cloudflare (1.1.1.1)</option>
               <option value="google">Google (8.8.8.8)</option>
               <option value="quad9">Quad9 (9.9.9.9)</option>
+              <option value="opendns">OpenDNS (Cisco)</option>
+              <option value="opendnsfamily">OpenDNS FamilyShield</option>
               <option value="adguard">AdGuard DNS (blokir iklan)</option>
               <option value="custom">Kustom (HTTPS)</option>
             </select>
@@ -161,6 +252,25 @@
           </div>
 
           <p id="dns-status-text" class="muted" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="settings-section">
+          <h2>Profil Browser (Multi-Profile)</h2>
+          <p class="muted">Pisahkan akun, cookie, riwayat, bookmark, sandi, dan ekstensi untuk keperluan berbeda. Profil aktif: <strong id="active-profile-label">Default</strong>.</p>
+          <form id="create-profile-form" class="inline-form">
+            <input id="profile-name-input" class="field-input" type="text" placeholder="Kosongkan untuk Profile 1, 2, 3..." />
+            <button type="submit" class="primary-btn">Buat profil</button>
+          </form>
+          <p id="profile-status-text" class="muted" role="status" aria-live="polite"></p>
+          <div id="profiles-list" class="record-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Izin Situs</h2>
+          <p class="muted">Keputusan izin kamera, mikrofon, lokasi, notifikasi, dan clipboard yang disimpan per situs.</p>
+          <div id="site-permissions-list" class="record-list">
+            <div class="state-box">Belum ada izin situs yang disimpan.</div>
+          </div>
         </section>
 
         <section class="settings-section">

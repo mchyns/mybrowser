@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mode Baca - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="reader" class="reader-body">
+    <header class="reader-toolbar">
+      <div class="reader-controls">
+        <button id="reader-font-dec" class="secondary-btn" type="button" aria-label="Perkecil huruf">A-</button>
+        <button id="reader-font-inc" class="secondary-btn" type="button" aria-label="Perbesar huruf">A+</button>
+        <button id="reader-width-toggle" class="secondary-btn" type="button">Lebar</button>
+      </div>
+      <div class="reader-controls">
+        <span id="reader-estimate" class="muted"></span>
+        <button id="reader-open-orig" class="primary-btn" type="button">Buka halaman asli</button>
+      </div>
+    </header>
+    <main id="reader-main" class="reader-article">
+      <h1 id="reader-title" class="reader-title">Mode Baca</h1>
+      <p id="reader-byline" class="reader-byline muted"></p>
+      <div id="reader-content" class="reader-content">
+        <p class="muted">Tekan Alt+R atau pilih "Mode Baca" dari menu / Command Palette (Ctrl+K) saat membuka artikel.</p>
+      </div>
+    </main>
+    <script src="pages.js"></script>
+  </body>
+</html>

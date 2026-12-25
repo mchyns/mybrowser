@@ -14,6 +14,10 @@ pub enum InternalPage {
     History,
     Downloads,
     Extensions,
+    Passwords,
+    Workspaces,
+    Reader,
+    Profiles,
     Settings,
 }
 
@@ -25,6 +29,10 @@ impl InternalPage {
             Self::History => "history",
             Self::Downloads => "downloads",
             Self::Extensions => "extensions",
+            Self::Passwords => "passwords",
+            Self::Workspaces => "workspaces",
+            Self::Reader => "reader",
+            Self::Profiles => "profiles",
             Self::Settings => "settings",
         }
     }
@@ -36,6 +44,10 @@ impl InternalPage {
             "history" => Some(Self::History),
             "downloads" => Some(Self::Downloads),
             "extensions" => Some(Self::Extensions),
+            "passwords" => Some(Self::Passwords),
+            "workspaces" => Some(Self::Workspaces),
+            "reader" => Some(Self::Reader),
+            "profiles" => Some(Self::Profiles),
             "settings" => Some(Self::Settings),
             _ => None,
         }
@@ -56,6 +68,10 @@ impl InternalPage {
             Self::History => "Riwayat",
             Self::Downloads => "Unduhan",
             Self::Extensions => "Ekstensi",
+            Self::Passwords => "Sandi",
+            Self::Workspaces => "Workspace",
+            Self::Reader => "Mode Baca",
+            Self::Profiles => "Pilih Profil",
             Self::Settings => "Pengaturan",
         }
     }
@@ -87,6 +103,8 @@ pub enum DnsProvider {
     Cloudflare,
     Google,
     Quad9,
+    OpenDns,
+    OpenDnsFamily,
     AdGuard,
     Custom,
 }
@@ -98,6 +116,10 @@ impl DnsProvider {
             Self::Cloudflare => Some("https://cloudflare-dns.com/dns-query{?dns}".into()),
             Self::Google => Some("https://dns.google/dns-query{?dns}".into()),
             Self::Quad9 => Some("https://dns.quad9.net/dns-query{?dns}".into()),
+            Self::OpenDns => Some("https://doh.opendns.com/dns-query{?dns}".into()),
+            Self::OpenDnsFamily => {
+                Some("https://doh.familyshield.opendns.com/dns-query{?dns}".into())
+            }
             Self::AdGuard => Some("https://dns.adguard-dns.com/dns-query{?dns}".into()),
             Self::Custom => {
                 let trimmed = custom_url.trim();
@@ -158,6 +180,64 @@ pub enum PopoverKind {
     Menu,
     TabCard,
     SidebarAdd,
+    Find,
+    TabMenu,
+    Palette,
+    Permission,
+    Profiles,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfileMeta {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PermissionEntry {
+    pub key: String,
+    pub host: String,
+    pub kind: String,
+    pub label: String,
+    pub state: String, // "allow" or "deny"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomSearchEngine {
+    pub name: String,
+    pub keyword: String,
+    pub url_template: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReaderArticle {
+    pub title: String,
+    pub byline: String,
+    pub url: String,
+    pub paragraphs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub download_url: String,
+    pub release_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabGroupSummary {
+    pub id: u64,
+    pub name: String,
+    pub color: String,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +324,16 @@ pub struct TabSummary {
     pub is_internal: bool,
     pub shields_enabled: bool,
     pub blocked_count: u64,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub playing_audio: bool,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub sleeping: bool,
+    #[serde(default)]
+    pub group_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,11 +368,25 @@ pub struct BrowserSnapshot {
     pub popover: PopoverKind,
     pub total_blocked_lifetime: u64,
     pub active_downloads: usize,
+    #[serde(default)]
+    pub unread_download_done: bool,
     pub can_reopen_closed: bool,
     #[serde(default)]
     pub pinned_extensions: Vec<PinnedExtensionItem>,
     #[serde(default)]
     pub extension_busy: bool,
+    #[serde(default)]
+    pub groups: Vec<TabGroupSummary>,
+    #[serde(default)]
+    pub split_active: bool,
+    #[serde(default)]
+    pub split_secondary_id: Option<u64>,
+    #[serde(default)]
+    pub update_available: Option<UpdateInfo>,
+    #[serde(default)]
+    pub other_window_open: bool,
+    #[serde(default)]
+    pub active_profile: Option<ProfileMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,6 +465,88 @@ pub enum UiCommand {
         id: u64,
     },
     ClearDownloads,
+    PauseDownload {
+        id: u64,
+    },
+    ResumeDownload {
+        id: u64,
+    },
+    CancelDownload {
+        id: u64,
+    },
+    ImportBookmarks {
+        source: String,
+    },
+    ClearBrowsingData {
+        range: String,
+        clear_history: bool,
+        clear_site_data: bool,
+    },
+    PickCustomWallpaper,
+    ResetCustomWallpaper,
+    CheckForUpdates,
+    OpenFind,
+    FindUpdate {
+        query: String,
+        #[serde(default)]
+        case_sensitive: bool,
+    },
+    FindNext,
+    FindPrev,
+    FindClose,
+    ShowTabMenu {
+        id: u64,
+        anchor_x: f64,
+        anchor_width: f64,
+    },
+    TogglePinTab {
+        id: u64,
+    },
+    DuplicateTab {
+        id: u64,
+    },
+    ToggleMuteTab {
+        id: u64,
+    },
+    CloseOtherTabs {
+        id: u64,
+    },
+    CloseTabsRight {
+        id: u64,
+    },
+    MoveTab {
+        id: u64,
+        to_index: usize,
+    },
+    DetachTab {
+        id: u64,
+        #[serde(default)]
+        screen_x: Option<f64>,
+        #[serde(default)]
+        screen_y: Option<f64>,
+    },
+    MergeTabToOtherWindow {
+        id: u64,
+    },
+    CreateTabGroup {
+        tab_id: u64,
+        name: String,
+        color: String,
+    },
+    AddTabToGroup {
+        tab_id: u64,
+        group_id: u64,
+    },
+    RemoveTabFromGroup {
+        tab_id: u64,
+    },
+    ToggleGroupCollapse {
+        group_id: u64,
+    },
+    OpenSplitView {
+        tab_id: u64,
+    },
+    CloseSplitView,
     InstallExtensionFolder,
     InstallExtensionFromStore {
         input: String,
@@ -417,6 +603,16 @@ pub enum UiCommand {
         dns_mode: Option<DnsMode>,
         #[serde(default)]
         dns_custom_url: Option<String>,
+        #[serde(default)]
+        sleeping_tabs_enabled: Option<bool>,
+        #[serde(default)]
+        sleep_timeout_mins: Option<u64>,
+        #[serde(default)]
+        check_updates_on_start: Option<bool>,
+        #[serde(default)]
+        show_ntp_stats: Option<bool>,
+        #[serde(default)]
+        ask_download_location: Option<bool>,
     },
     RefreshFilterLists,
     ShowPopover {
@@ -452,6 +648,86 @@ pub enum UiCommand {
         #[serde(default)]
         new_tab: bool,
     },
+    OpenPalette,
+    OpenReaderMode,
+    CaptureScreenshot,
+    TogglePiP,
+    ExportBookmarksHtml,
+    SaveWorkspace {
+        name: String,
+    },
+    OpenWorkspace {
+        id: u64,
+        #[serde(default)]
+        replace: bool,
+    },
+    UpdateWorkspace {
+        id: u64,
+    },
+    RenameWorkspace {
+        id: u64,
+        name: String,
+    },
+    DeleteWorkspace {
+        id: u64,
+    },
+    AddPassword {
+        site: String,
+        username: String,
+        password: String,
+    },
+    DeletePassword {
+        id: u64,
+    },
+    SaveCustomSearchEngine {
+        name: String,
+        keyword: String,
+        url_template: String,
+    },
+    DeleteCustomSearchEngine {
+        keyword: String,
+    },
+    RunPaletteAction {
+        action: String,
+    },
+    PrintPage,
+    TranslatePage,
+    CloseDuplicateTabs,
+    AutoGroupTabsByDomain,
+    RespondPermission {
+        id: u64,
+        allow: bool,
+        remember: bool,
+    },
+    DeleteSitePermission {
+        key: String,
+    },
+    GeneratePassword {
+        length: u8,
+        #[serde(default)]
+        symbols: bool,
+    },
+    CreateProfile {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        open_now: bool,
+    },
+    QuickCreateProfile,
+    LaunchProfile {
+        id: String,
+    },
+    SelectProfileOnLaunch {
+        id: String,
+    },
+    SetShowProfilePicker {
+        enabled: bool,
+    },
+    DeleteProfile {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,6 +740,12 @@ pub enum ShortcutAction {
     PrevTab,
     SwitchTabIndex(usize),
     FocusOmnibox,
+    Find,
+    CommandPalette,
+    ReaderMode,
+    Screenshot,
+    Print,
+    Translate,
     Reload,
     Back,
     Forward,
@@ -482,6 +764,10 @@ pub enum ShortcutAction {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     UiCommandFromChrome(String),
+    UiCommandFromDetachedChrome {
+        win_hwnd: isize,
+        raw: String,
+    },
     UiCommandFromSidebar(String),
     UiCommandFromPopover(String),
     UiCommandFromInternal {
@@ -520,6 +806,29 @@ pub enum AppEvent {
         memory_bytes: u64,
         shared: bool,
     },
+    TabAudioChanged {
+        tab_id: u64,
+        playing_audio: bool,
+        muted: bool,
+    },
+    TabSuspendedChanged {
+        tab_id: u64,
+        sleeping: bool,
+    },
+    TabFullscreenChanged {
+        tab_id: u64,
+        is_fullscreen: bool,
+    },
+    MergeTabReceived {
+        url: String,
+        private: bool,
+    },
+    ExitApp,
+    TabFindUpdated {
+        tab_id: u64,
+        active_index: i32,
+        total: i32,
+    },
     OpenUrlInNewTab {
         url: String,
         private: bool,
@@ -533,12 +842,25 @@ pub enum AppEvent {
         url: String,
         path: PathBuf,
         filename: String,
+        total_bytes: u64,
+    },
+    DownloadProgress {
+        id: u64,
+        bytes_received: u64,
+        total_bytes: u64,
+        paused: bool,
+        can_resume: bool,
     },
     DownloadCompleted {
+        id: u64,
         url: String,
         path: Option<PathBuf>,
         success: bool,
+        canceled: bool,
     },
+    CheckSleepingTabs,
+    UpdateCheckResult(Option<UpdateInfo>),
+    ClearBrowsingDataDone(String),
     FilterListsUpdated {
         status: String,
         updated_at: u64,
@@ -581,4 +903,30 @@ pub enum AppEvent {
         ok: bool,
         message: String,
     },
+    ReaderArticleExtracted(ReaderArticle),
+    ScreenshotCaptured {
+        path: PathBuf,
+        bytes: usize,
+        url: String,
+    },
+    ScreenshotFailed(String),
+    PermissionRequested {
+        id: u64,
+        host: String,
+        kind: String,
+        label: String,
+    },
+    PasswordGenerated(String),
+    GoogleAccountDetected {
+        name: Option<String>,
+        email: Option<String>,
+        avatar_url: Option<String>,
+    },
+    ProfileAvatarFetched {
+        profile_id: String,
+        avatar_url: String,
+        data_uri: String,
+    },
+    RetryGoogleAccountSync(u64),
+    EnsureWindowVisible,
 }

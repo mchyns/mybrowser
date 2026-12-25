@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pilih Profil - MyBrowser</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body data-page="profiles" class="picker-body">
+    <main class="picker-stage">
+      <div class="picker-brand">
+        <img class="picker-logo" src="logo.png" alt="MyBrowser" />
+        <span class="picker-brand-name">MyBrowser</span>
+      </div>
+
+      <header class="picker-header">
+        <h1 class="picker-title">Siapa yang memakai MyBrowser?</h1>
+        <p class="muted">Klik Tambah profil untuk langsung membuat Profile 1, 2, 3. Setelah login Google, nama dan foto profil otomatis mengikuti akunmu.</p>
+      </header>
+
+      <div id="picker-grid" class="picker-grid" aria-live="polite"></div>
+
+      <p id="picker-feedback" class="muted" role="status" aria-live="polite"></p>
+
+      <footer class="picker-footer">
+        <label class="picker-toggle">
+          <input id="picker-show-startup" type="checkbox" checked />
+          <span>Tampilkan saat MyBrowser dibuka</span>
+        </label>
+      </footer>
+    </main>
+
+    <script src="pages.js"></script>
+  </body>
+</html>

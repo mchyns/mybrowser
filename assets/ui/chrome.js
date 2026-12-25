@@ -23,6 +23,7 @@
   const iconInternal = document.getElementById("icon-internal");
   const btnBookmark = document.getElementById("btn-bookmark");
   const btnInstallWebstore = document.getElementById("btn-install-webstore");
+  const btnPip = document.getElementById("btn-pip");
   const btnShields = document.getElementById("btn-shields");
   const shieldCheck = document.getElementById("shield-check");
   const shieldsCount = document.getElementById("shields-count");
@@ -30,15 +31,22 @@
   const btnExtensions = document.getElementById("btn-extensions");
   const btnDownloads = document.getElementById("btn-downloads");
   const downloadBadge = document.getElementById("download-badge");
+  const downloadDoneDot = document.getElementById("download-done-dot");
+  const btnProfile = document.getElementById("btn-profile");
+  const profileAvatarLetter = document.getElementById("profile-avatar-letter");
   const btnMenu = document.getElementById("btn-menu");
+  const menuUpdateDot = document.getElementById("menu-update-dot");
   const loadBar = document.getElementById("load-bar");
 
   let activeState = null;
   let activePopover = "none";
   let isOmniboxEditing = false;
   let activeWebstoreExtId = null;
+  let otherWindowOpen = false;
   let hoverCardTimer = null;
   let hoveredTabId = null;
+  let dragState = null;
+  let suppressTabClickId = null;
   let lastTabsSig = "";
   let lastBmSig = "";
   let lastPinSig = "";
@@ -101,27 +109,91 @@
     }
   };
 
-  const renderTabs = (tabs, activeId) => {
-    const sig = JSON.stringify(
+  const createSpeakerSvg = (muted) => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const body = document.createElementNS(ns, "path");
+    body.setAttribute("d", "M2.5 6h2.4l3-2.6v9.2l-3-2.6H2.5z");
+    body.setAttribute("fill", "none");
+    body.setAttribute("stroke", "currentColor");
+    body.setAttribute("stroke-width", "1.3");
+    body.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(body);
+    const wave = document.createElementNS(ns, "path");
+    wave.setAttribute(
+      "d",
+      muted ? "M10.4 6.2l3.2 3.6m0-3.6l-3.2 3.6" : "M10.5 5.4a3.5 3.5 0 0 1 0 5.2M12.2 3.8a5.8 5.8 0 0 1 0 8.4"
+    );
+    wave.setAttribute("fill", "none");
+    wave.setAttribute("stroke", "currentColor");
+    wave.setAttribute("stroke-width", "1.3");
+    wave.setAttribute("stroke-linecap", "round");
+    svg.appendChild(wave);
+    return svg;
+  };
+
+  const renderTabs = (tabs, activeId, groups, splitSecondaryId) => {
+    const groupMap = new Map((groups || []).map((g) => [g.id, g]));
+    const groupCounts = new Map();
+    for (const t of tabs) {
+      if (t.group_id) {
+        groupCounts.set(t.group_id, (groupCounts.get(t.group_id) || 0) + 1);
+      }
+    }
+    const sig = JSON.stringify([
       tabs.map((t) => [
         t.id,
         t.title,
         t.loading,
         t.is_private,
         t.is_internal,
+        t.pinned,
+        t.playing_audio,
+        t.muted,
+        t.sleeping,
+        t.group_id,
         t.favicon ? t.favicon.length : 0,
         t.id === activeId,
-      ])
-    );
+        t.id === splitSecondaryId,
+      ]),
+      (groups || []).map((g) => [g.id, g.name, g.color, g.collapsed]),
+    ]);
     if (sig === lastTabsSig) return;
     lastTabsSig = sig;
 
     const frag = document.createDocumentFragment();
+    const emittedGroups = new Set();
     for (const tab of tabs) {
+      const grp = tab.group_id ? groupMap.get(tab.group_id) : null;
+      if (grp && !emittedGroups.has(grp.id)) {
+        emittedGroups.add(grp.id);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = `tab-group-pill color-${grp.color || "blue"}`;
+        pill.textContent = grp.name;
+        pill.title = grp.collapsed ? `Buka grup ${grp.name}` : `Lipat grup ${grp.name}`;
+        pill.addEventListener("click", () => {
+          send({ type: "toggle_group_collapse", group_id: grp.id });
+        });
+        frag.appendChild(pill);
+      }
+      if (grp && grp.collapsed && tab.id !== activeId && tab.id !== splitSecondaryId) {
+        continue;
+      }
+
       const el = document.createElement("div");
       el.className = "tab-item";
       if (tab.id === activeId) el.classList.add("active");
       if (tab.is_private) el.classList.add("private");
+      if (tab.pinned) el.classList.add("is-pinned");
+      if (grp && (groupCounts.get(grp.id) || 0) > 3 && !tab.pinned) {
+        el.classList.add("is-group-compact");
+      }
+      if (tab.sleeping) el.classList.add("is-sleeping");
+      if (tab.id === splitSecondaryId) el.classList.add("is-split-secondary");
+      if (grp) el.classList.add(`group-${grp.color || "blue"}`);
       el.setAttribute("role", "tab");
       el.setAttribute("tabindex", tab.id === activeId ? "0" : "-1");
       el.setAttribute("aria-selected", tab.id === activeId ? "true" : "false");
@@ -206,7 +278,126 @@
       el.addEventListener("mouseleave", cancelAllHover);
       el.addEventListener("mousedown", cancelAllHover);
 
+      el.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        cancelAllHover();
+        const rect = el.getBoundingClientRect();
+        send({
+          type: "show_tab_menu",
+          id: tab.id,
+          anchor_x: rect.left,
+          anchor_width: rect.width,
+        });
+      });
+
+      el.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        if (
+          ev.target instanceof Node &&
+          (closeBtn.contains(ev.target) || ev.target.closest(".tab-audio-btn"))
+        ) {
+          return;
+        }
+        cancelAllHover();
+        dragState = {
+          id: tab.id,
+          el,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          dragging: false,
+          tearingOff: false,
+          dropTargetIdx: null,
+          pointerId: ev.pointerId,
+        };
+        try {
+          el.setPointerCapture(ev.pointerId);
+        } catch {}
+      });
+
+      el.addEventListener("pointermove", (ev) => {
+        if (!dragState || dragState.id !== tab.id || dragState.pointerId !== ev.pointerId) return;
+        const dx = ev.clientX - dragState.startX;
+        const dy = ev.clientY - dragState.startY;
+        if (!dragState.dragging && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+          dragState.dragging = true;
+          el.classList.add("is-dragging");
+        }
+        if (!dragState.dragging) return;
+
+        const clearIndicators = () => {
+          tabsContainer.querySelectorAll(".drop-before, .drop-after").forEach((node) => {
+            node.classList.remove("drop-before", "drop-after");
+          });
+        };
+
+        if ((dy > 48 || dy < -20) && (tabs.length > 1 || otherWindowOpen)) {
+          dragState.tearingOff = true;
+          dragState.dropTargetIdx = null;
+          clearIndicators();
+          el.classList.add("is-tearing-off");
+          return;
+        }
+        dragState.tearingOff = false;
+        el.classList.remove("is-tearing-off");
+        clearIndicators();
+
+        const tabEls = Array.from(tabsContainer.querySelectorAll(".tab-item"));
+        let targetIdx = null;
+        for (let i = 0; i < tabEls.length; i++) {
+          const node = tabEls[i];
+          const r = node.getBoundingClientRect();
+          if (ev.clientX >= r.left && ev.clientX <= r.right) {
+            const after = ev.clientX > r.left + r.width / 2;
+            node.classList.add(after ? "drop-after" : "drop-before");
+            const nodeId = Number(node.dataset.tabId);
+            const realIdx = tabs.findIndex((t) => t.id === nodeId);
+            const fromIdx = tabs.findIndex((t) => t.id === tab.id);
+            if (realIdx >= 0 && fromIdx >= 0) {
+              let dest = after ? realIdx + 1 : realIdx;
+              if (fromIdx < dest) dest -= 1;
+              targetIdx = dest;
+            }
+            break;
+          }
+        }
+        dragState.dropTargetIdx = targetIdx;
+      });
+
+      const finishDrag = (ev) => {
+        if (!dragState || dragState.id !== tab.id || dragState.pointerId !== ev.pointerId) return;
+        const st = dragState;
+        dragState = null;
+        try {
+          el.releasePointerCapture(ev.pointerId);
+        } catch {}
+        el.classList.remove("is-dragging", "is-tearing-off");
+        tabsContainer.querySelectorAll(".drop-before, .drop-after").forEach((node) => {
+          node.classList.remove("drop-before", "drop-after");
+        });
+        if (!st.dragging) return;
+
+        suppressTabClickId = tab.id;
+        if (st.tearingOff && (tabs.length > 1 || otherWindowOpen)) {
+          send({
+            type: "detach_tab",
+            id: tab.id,
+            screen_x: ev.screenX,
+            screen_y: ev.screenY,
+          });
+        } else if (st.dropTargetIdx !== null) {
+          send({ type: "move_tab", id: tab.id, to_index: st.dropTargetIdx });
+        }
+      };
+
+      el.addEventListener("pointerup", finishDrag);
+      el.addEventListener("pointercancel", finishDrag);
+      el.dataset.tabId = String(tab.id);
+
       el.addEventListener("click", () => {
+        if (suppressTabClickId === tab.id) {
+          suppressTabClickId = null;
+          return;
+        }
         cancelAllHover();
         send({ type: "switch_tab", id: tab.id });
       });
@@ -226,6 +417,24 @@
 
       el.appendChild(marker);
       el.appendChild(title);
+      if (!tab.pinned && (tab.playing_audio || tab.muted)) {
+        const audioBtn = document.createElement("button");
+        audioBtn.type = "button";
+        audioBtn.className = `tab-audio-btn${tab.muted ? " is-muted" : ""}`;
+        audioBtn.title = tab.muted ? "Aktifkan suara tab" : "Bisukan tab";
+        audioBtn.setAttribute("aria-label", tab.muted ? "Aktifkan suara tab" : "Bisukan tab");
+        audioBtn.appendChild(createSpeakerSvg(Boolean(tab.muted)));
+        audioBtn.addEventListener("pointerdown", (ev) => {
+          ev.stopPropagation();
+          cancelAllHover();
+        });
+        audioBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          cancelAllHover();
+          send({ type: "toggle_mute_tab", id: tab.id });
+        });
+        el.appendChild(audioBtn);
+      }
       el.appendChild(closeBtn);
       frag.appendChild(el);
     }
@@ -354,16 +563,50 @@
       btnExtensions.setAttribute("aria-expanded", String(activePopover === "extensions"));
     }
     btnDownloads.setAttribute("aria-expanded", String(activePopover === "downloads"));
+    if (btnProfile) {
+      btnProfile.setAttribute("aria-expanded", String(activePopover === "profiles"));
+      if (snapshot.active_profile && snapshot.active_profile.name) {
+        const pname = snapshot.active_profile.name;
+        const pcolor = snapshot.active_profile.color || "blue";
+        btnProfile.className = `profile-avatar-btn color-${pcolor}`;
+        btnProfile.title = snapshot.active_profile.email
+          ? `${pname} (${snapshot.active_profile.email})`
+          : `Profil: ${pname}`;
+        btnProfile.setAttribute("aria-label", `Profil ${pname}`);
+        const av = snapshot.active_profile.avatar;
+        if (av && av.startsWith("data:image/")) {
+          const img = document.createElement("img");
+          img.src = av;
+          img.alt = "";
+          btnProfile.replaceChildren(img);
+        } else if (profileAvatarLetter) {
+          profileAvatarLetter.textContent = pname.trim().charAt(0).toUpperCase() || "D";
+          btnProfile.replaceChildren(profileAvatarLetter);
+        }
+      }
+    }
     btnMenu.setAttribute("aria-expanded", String(activePopover === "menu"));
     renderPinnedExtensions(snapshot.pinned_extensions || []);
 
     const dlCount = snapshot.active_downloads || 0;
     downloadBadge.textContent = String(dlCount);
     downloadBadge.classList.toggle("hidden", dlCount === 0);
+    if (downloadDoneDot) {
+      downloadDoneDot.classList.toggle("hidden", !snapshot.unread_download_done || dlCount > 0);
+    }
 
     const active = snapshot.active_tab;
     activeState = active;
-    renderTabs(snapshot.tabs || [], active ? active.id : -1);
+    otherWindowOpen = Boolean(snapshot.other_window_open);
+    if (menuUpdateDot) {
+      menuUpdateDot.classList.toggle("hidden", !snapshot.update_available);
+    }
+    renderTabs(
+      snapshot.tabs || [],
+      active ? active.id : -1,
+      snapshot.groups || [],
+      snapshot.split_secondary_id || null
+    );
     renderBookmarksBar(snapshot.bookmarks_bar || [], Boolean(snapshot.show_bookmarks_bar));
 
     if (!active) return;
@@ -396,6 +639,9 @@
     btnBookmark.classList.toggle("bookmarked", active.is_bookmarked);
     btnBookmark.setAttribute("aria-pressed", String(active.is_bookmarked));
     btnBookmark.disabled = active.is_internal;
+    if (btnPip) {
+      btnPip.disabled = active.is_internal;
+    }
 
     activeWebstoreExtId = active.webstore_ext_id || null;
     if (btnInstallWebstore) {
@@ -437,6 +683,9 @@
     }
   });
   btnBookmark.addEventListener("click", () => send({ type: "toggle_bookmark" }));
+  if (btnPip) {
+    btnPip.addEventListener("click", () => send({ type: "toggle_pip" }));
+  }
   if (btnInstallWebstore) {
     btnInstallWebstore.addEventListener("click", () => {
       if (activeWebstoreExtId) {
@@ -464,6 +713,9 @@
     btnExtensions.addEventListener("click", () => togglePopover("extensions", btnExtensions));
   }
   btnDownloads.addEventListener("click", () => togglePopover("downloads", btnDownloads));
+  if (btnProfile) {
+    btnProfile.addEventListener("click", () => togglePopover("profiles", btnProfile));
+  }
   btnMenu.addEventListener("click", () => togglePopover("menu", btnMenu));
 
   // Dismiss any open popover when clicking elsewhere on the tab strip or toolbar.
@@ -478,6 +730,7 @@
           (btnExtensions && btnExtensions.contains(target)) ||
           (pinnedExtensions && pinnedExtensions.contains(target)) ||
           btnDownloads.contains(target) ||
+          (btnProfile && btnProfile.contains(target)) ||
           btnMenu.contains(target) ||
           omniboxInput.contains(target))
       ) {
@@ -560,6 +813,12 @@
       } else if (ev.key === "ArrowRight") {
         ev.preventDefault();
         send({ type: "forward" });
+      } else if (ev.key.toLowerCase() === "r") {
+        ev.preventDefault();
+        send({ type: "open_reader_mode" });
+      } else if (ev.key.toLowerCase() === "t") {
+        ev.preventDefault();
+        send({ type: "translate_page" });
       }
     } else if (ev.ctrlKey && !ev.altKey) {
       if (ev.shiftKey && key === "t") {
@@ -571,6 +830,15 @@
       } else if (ev.shiftKey && key === "b") {
         ev.preventDefault();
         send({ type: "toggle_bookmarks_bar" });
+      } else if (ev.shiftKey && key === "s") {
+        ev.preventDefault();
+        send({ type: "capture_screenshot" });
+      } else if (!ev.shiftKey && key === "k") {
+        ev.preventDefault();
+        send({ type: "open_palette" });
+      } else if (!ev.shiftKey && key === "p") {
+        ev.preventDefault();
+        send({ type: "print_page" });
       } else if (!ev.shiftKey && key === "t") {
         ev.preventDefault();
         send({ type: "new_tab" });
@@ -581,6 +849,9 @@
         ev.preventDefault();
         omniboxInput.focus();
         omniboxInput.select();
+      } else if (!ev.shiftKey && key === "f") {
+        ev.preventDefault();
+        send({ type: "open_find" });
       } else if (!ev.shiftKey && key === "r") {
         ev.preventDefault();
         send({ type: "reload" });

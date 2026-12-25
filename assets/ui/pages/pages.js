@@ -85,6 +85,11 @@
       if (host.includes("youtube.com")) return "YouTube";
       if (host === "search.brave.com") return "Brave Search";
       if (host.includes("github.com")) return "GitHub";
+      if (host === "chromewebstore.google.com") return "Web Store";
+      if (host === "gemini.google.com") return "Gemini";
+      if (host === "accounts.google.com") return "Akun Google";
+      if (host === "mail.google.com") return "Gmail";
+      if (host === "drive.google.com") return "Drive";
       if (host.includes("google.com")) return "Google";
       const clean = host.replace(/^www\./, "").split(".")[0];
       if (clean) return clean.charAt(0).toUpperCase() + clean.slice(1);
@@ -146,6 +151,10 @@
     }
     if (engineLine) {
       engineLine.textContent = `Pencarian: ${data.search_engine_label || "Google"}`;
+    }
+    const bottomFooter = document.querySelector(".ntp-bottom");
+    if (bottomFooter && data.settings) {
+      bottomFooter.classList.toggle("hidden", data.settings.show_ntp_stats === false);
     }
 
     const row = document.getElementById("ntp-shortcuts");
@@ -219,6 +228,27 @@
   const renderBookmarks = (data) => {
     const list = document.getElementById("bookmarks-list");
     const filterInput = document.getElementById("bm-filter");
+    const importBox = document.getElementById("import-sources");
+    const importFb = document.getElementById("import-feedback");
+    if (importFb && typeof data.import_feedback === "string") {
+      importFb.textContent = data.import_feedback;
+    }
+    if (importBox) {
+      const sources = Array.isArray(data.import_sources) ? data.import_sources : [];
+      const fragSrc = document.createDocumentFragment();
+      for (const s of sources) {
+        const btn = el("button", "secondary-btn", `Impor dari ${s.label}`);
+        btn.type = "button";
+        btn.disabled = !s.available;
+        if (!s.available) btn.title = `${s.label} tidak ditemukan di PC ini`;
+        btn.addEventListener("click", () => {
+          if (importFb) importFb.textContent = `Mengimpor bookmark dari ${s.label}...`;
+          send({ type: "import_bookmarks", source: s.id });
+        });
+        fragSrc.appendChild(btn);
+      }
+      importBox.replaceChildren(fragSrc);
+    }
     if (!list) return;
     const q = (filterInput ? filterInput.value : "").trim().toLowerCase();
     const items = (data.bookmarks || []).filter((b) => {
@@ -343,8 +373,16 @@
 
     const labels = {
       in_progress: "Mengunduh",
+      paused: "Dijeda",
       completed: "Selesai",
       failed: "Gagal",
+      canceled: "Dibatalkan",
+    };
+    const fmtBytes = (b) => {
+      if (!b || b <= 0) return "0 B";
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+      return `${b} B`;
     };
 
     const frag = document.createDocumentFragment();
@@ -352,16 +390,47 @@
       const row = el("div", "record-row");
       const main = el("div", "record-main");
       main.appendChild(el("div", "record-link", d.filename));
+      const sizeStr =
+        d.status === "in_progress" || d.status === "paused"
+          ? d.total_bytes > 0
+            ? `${fmtBytes(d.bytes_received)} / ${fmtBytes(d.total_bytes)}`
+            : fmtBytes(d.bytes_received)
+          : "";
       main.appendChild(
         el(
           "div",
           "record-meta",
-          `${labels[d.status] || d.status} | ${d.path || d.url}`
+          `${labels[d.status] || d.status}${sizeStr ? " | " + sizeStr : ""} | ${d.path || d.url}`
         )
       );
+      if ((d.status === "in_progress" || d.status === "paused") && d.total_bytes > 0) {
+        const prog = document.createElement("progress");
+        prog.className = "dl-page-progress";
+        prog.max = 100;
+        prog.value = Math.min(100, Math.round((d.bytes_received * 100) / d.total_bytes));
+        main.appendChild(prog);
+      }
 
       const actions = el("div", "record-actions");
-      if (d.status === "completed") {
+      if (d.status === "in_progress") {
+        const pBtn = el("button", "row-btn", "Jeda");
+        pBtn.type = "button";
+        pBtn.addEventListener("click", () => send({ type: "pause_download", id: d.id }));
+        const cBtn = el("button", "row-btn", "Batal");
+        cBtn.type = "button";
+        cBtn.addEventListener("click", () => send({ type: "cancel_download", id: d.id }));
+        actions.appendChild(pBtn);
+        actions.appendChild(cBtn);
+      } else if (d.status === "paused") {
+        const rBtn = el("button", "row-btn", "Lanjut");
+        rBtn.type = "button";
+        rBtn.addEventListener("click", () => send({ type: "resume_download", id: d.id }));
+        const cBtn = el("button", "row-btn", "Batal");
+        cBtn.type = "button";
+        cBtn.addEventListener("click", () => send({ type: "cancel_download", id: d.id }));
+        actions.appendChild(rBtn);
+        actions.appendChild(cBtn);
+      } else if (d.status === "completed") {
         const openBtn = el("button", "row-btn", "Buka");
         openBtn.type = "button";
         openBtn.addEventListener("click", () => send({ type: "open_download", id: d.id }));
@@ -415,6 +484,24 @@
     }
     setChecked("opt-restore", s.restore_session);
     setChecked("opt-bm-bar", s.show_bookmarks_bar !== false);
+    setChecked("opt-ask-dl", s.ask_download_location !== false);
+    setChecked("opt-ntp-stats", s.show_ntp_stats !== false);
+    setChecked("opt-sleeping", s.sleeping_tabs_enabled !== false);
+    setVal("opt-sleep-mins", String(s.sleep_timeout_mins || 15));
+    setChecked("opt-check-updates", s.check_updates_on_start !== false);
+    const updStatus = document.getElementById("update-status-text");
+    const updBtn = document.getElementById("btn-download-update");
+    if (updStatus) {
+      updStatus.textContent =
+        data.update_feedback || `Versi saat ini: v${data.app_version || "0.2.0"}`;
+    }
+    if (updBtn) {
+      updBtn.classList.toggle("hidden", !data.update_available);
+    }
+    const clearFb = document.getElementById("clear-data-status");
+    if (clearFb && typeof data.clear_data_feedback === "string") {
+      clearFb.textContent = data.clear_data_feedback;
+    }
     setChecked("opt-shields", s.shields_enabled);
     setChecked("opt-strip", s.tracker_param_stripping);
     setChecked("opt-https", s.https_upgrade);
@@ -450,6 +537,93 @@
           frag.appendChild(row);
         }
         disabledList.replaceChildren(frag);
+      }
+    }
+
+    const csFb = document.getElementById("cs-feedback");
+    if (csFb && typeof data.search_feedback === "string") {
+      csFb.textContent = data.search_feedback;
+    }
+    const csList = document.getElementById("custom-search-list");
+    if (csList) {
+      const engines = Array.isArray(s.custom_search_engines) ? s.custom_search_engines : [];
+      if (engines.length === 0) {
+        csList.replaceChildren(el("div", "state-box", "Belum ada mesin pencari kustom."));
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const eng of engines) {
+          const row = el("div", "record-row");
+          const main = el("div", "record-main");
+          main.appendChild(el("div", "record-link", `${eng.name} (${eng.keyword})`));
+          main.appendChild(el("div", "record-meta", eng.url_template));
+          const acts = el("div", "record-actions");
+          const del = el("button", "row-btn", "Hapus");
+          del.type = "button";
+          del.addEventListener("click", () => {
+            send({ type: "delete_custom_search_engine", keyword: eng.keyword });
+          });
+          acts.appendChild(del);
+          row.appendChild(main);
+          row.appendChild(acts);
+          frag.appendChild(row);
+        }
+        csList.replaceChildren(frag);
+      }
+    }
+
+    const activeProfId = data.active_profile_id || "default";
+    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    const activeProfObj = profiles.find((p) => p.id === activeProfId);
+    const activeProfLabel = document.getElementById("active-profile-label");
+    if (activeProfLabel) activeProfLabel.textContent = activeProfObj ? activeProfObj.name : activeProfId;
+    const profFb = document.getElementById("profile-status-text");
+    if (profFb && typeof data.profile_feedback === "string") profFb.textContent = data.profile_feedback;
+    const profList = document.getElementById("profiles-list");
+    if (profList) {
+      const frag = document.createDocumentFragment();
+      for (const p of profiles) {
+        const row = el("div", "record-row");
+        const main = el("div", "record-main");
+        main.appendChild(el("div", "record-link", p.id === activeProfId ? `${p.name} (Aktif)` : p.name));
+        main.appendChild(el("div", "record-meta", `ID: ${p.id}`));
+        const acts = el("div", "record-actions");
+        const openBtn = el("button", "row-btn", "Buka jendela");
+        openBtn.type = "button";
+        openBtn.addEventListener("click", () => send({ type: "launch_profile", id: p.id }));
+        acts.appendChild(openBtn);
+        if (p.id !== "default" && p.id !== activeProfId) {
+          const delBtn = el("button", "row-btn", "Hapus");
+          delBtn.type = "button";
+          delBtn.addEventListener("click", () => send({ type: "delete_profile", id: p.id }));
+          acts.appendChild(delBtn);
+        }
+        row.append(main, acts);
+        frag.appendChild(row);
+      }
+      profList.replaceChildren(frag);
+    }
+
+    const permList = document.getElementById("site-permissions-list");
+    if (permList) {
+      const perms = Array.isArray(data.site_permissions) ? data.site_permissions : [];
+      if (perms.length === 0) {
+        permList.replaceChildren(el("div", "state-box", "Belum ada izin situs yang disimpan."));
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const pe of perms) {
+          const row = el("div", "record-row");
+          const main = el("div", "record-main");
+          main.appendChild(el("div", "record-link", `${pe.host} (${pe.label})`));
+          main.appendChild(el("div", "record-meta", pe.state === "allow" ? "Diizinkan" : "Ditolak"));
+          const acts = el("div", "record-actions");
+          const rst = el("button", "row-btn", "Tanya lagi");
+          rst.type = "button";
+          rst.addEventListener("click", () => send({ type: "delete_site_permission", key: pe.key }));
+          acts.appendChild(rst);
+          row.append(main, acts);
+          frag.appendChild(row);
+        }
+        permList.replaceChildren(frag);
       }
     }
   };
@@ -653,6 +827,235 @@
     list.replaceChildren(frag);
   };
 
+  const revealedPasswordIds = new Set();
+
+  const renderPasswords = (data) => {
+    const list = document.getElementById("passwords-list");
+    const fb = document.getElementById("pw-feedback");
+    const filter = document.getElementById("pw-filter");
+    if (fb && typeof data.vault_feedback === "string") fb.textContent = data.vault_feedback;
+    if (!list) return;
+    const q = (filter ? filter.value : "").trim().toLowerCase();
+    const items = (data.passwords || []).filter((p) => {
+      if (!q) return true;
+      return (p.site || "").toLowerCase().includes(q) || (p.username || "").toLowerCase().includes(q);
+    });
+    if (items.length === 0) {
+      list.replaceChildren(
+        el("div", "state-box", q ? "Tidak ada sandi yang cocok." : "Belum ada sandi tersimpan di brankas lokal.")
+      );
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const entry of items) {
+      const shown = revealedPasswordIds.has(entry.id);
+      const row = el("div", "record-row");
+      const main = el("div", "record-main");
+      main.appendChild(el("div", "record-link", entry.site));
+      const meta = el("div", "record-meta");
+      meta.appendChild(document.createTextNode(`${entry.username} | `));
+      meta.appendChild(el("span", "pw-secret", shown ? entry.password : "••••••••"));
+      main.appendChild(meta);
+      const acts = el("div", "record-actions");
+      const revBtn = el("button", "row-btn", shown ? "Tutup" : "Lihat");
+      revBtn.type = "button";
+      revBtn.addEventListener("click", () => {
+        if (revealedPasswordIds.has(entry.id)) revealedPasswordIds.delete(entry.id);
+        else revealedPasswordIds.add(entry.id);
+        if (latestData) renderPasswords(latestData);
+      });
+      const copyUser = el("button", "row-btn", "Salin User");
+      copyUser.type = "button";
+      copyUser.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(entry.username).catch(() => {});
+        if (fb) fb.textContent = "Username disalin.";
+      });
+      const copyPw = el("button", "row-btn", "Salin Sandi");
+      copyPw.type = "button";
+      copyPw.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(entry.password).catch(() => {});
+        if (fb) fb.textContent = "Kata sandi disalin.";
+      });
+      const del = el("button", "row-btn", "Hapus");
+      del.type = "button";
+      del.addEventListener("click", () => send({ type: "delete_password", id: entry.id }));
+      acts.append(revBtn, copyUser, copyPw, del);
+      row.append(main, acts);
+      frag.appendChild(row);
+    }
+    list.replaceChildren(frag);
+  };
+
+  const renderWorkspaces = (data) => {
+    const list = document.getElementById("workspaces-list");
+    const fb = document.getElementById("ws-feedback");
+    if (fb && typeof data.workspace_feedback === "string") fb.textContent = data.workspace_feedback;
+    if (!list) return;
+    const items = data.workspaces || [];
+    if (items.length === 0) {
+      list.replaceChildren(
+        el("div", "state-box", "Belum ada workspace tersimpan. Simpan tab terbuka lewat formulir di atas.")
+      );
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const ws of items) {
+      const row = el("div", "record-row");
+      const main = el("div", "record-main");
+      main.appendChild(el("div", "record-link", ws.name));
+      const preview = (ws.tabs || []).slice(0, 3).map((t) => t.title || t.url).join(", ");
+      main.appendChild(
+        el("div", "record-meta", `${(ws.tabs || []).length} tab${preview ? " | " + preview : ""}`)
+      );
+      const acts = el("div", "record-actions");
+      const openBtn = el("button", "row-btn", "Buka");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => send({ type: "open_workspace", id: ws.id, replace: false }));
+      const repBtn = el("button", "row-btn", "Ganti sesi");
+      repBtn.type = "button";
+      repBtn.addEventListener("click", () => send({ type: "open_workspace", id: ws.id, replace: true }));
+      const updBtn = el("button", "row-btn", "Perbarui");
+      updBtn.type = "button";
+      updBtn.addEventListener("click", () => send({ type: "update_workspace", id: ws.id }));
+      const delBtn = el("button", "row-btn", "Hapus");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", () => send({ type: "delete_workspace", id: ws.id }));
+      acts.append(openBtn, repBtn, updBtn, delBtn);
+      row.append(main, acts);
+      frag.appendChild(row);
+    }
+    list.replaceChildren(frag);
+  };
+
+  let readerFontIdx = 1;
+  const readerFontClasses = ["fs-sm", "fs-md", "fs-lg", "fs-xl"];
+  let readerWide = false;
+
+  const renderReader = (data) => {
+    const art = data.reader_article;
+    const titleEl = document.getElementById("reader-title");
+    const byEl = document.getElementById("reader-byline");
+    const contentEl = document.getElementById("reader-content");
+    const estEl = document.getElementById("reader-estimate");
+    if (!art || !titleEl || !contentEl) return;
+    titleEl.textContent = art.title || "Mode Baca";
+    if (byEl) byEl.textContent = art.byline || art.url || "";
+    const words = (art.paragraphs || []).join(" ").trim().split(/\s+/).filter(Boolean).length;
+    if (estEl) estEl.textContent = `${Math.max(1, Math.round(words / 220))} menit baca`;
+    const frag = document.createDocumentFragment();
+    for (const para of art.paragraphs || []) {
+      if (para.startsWith("## ")) {
+        frag.appendChild(el("h2", "", para.slice(3)));
+      } else {
+        frag.appendChild(el("p", "", para));
+      }
+    }
+    contentEl.replaceChildren(frag);
+  };
+
+  const evalPwStrength = (pw) => {
+    if (!pw) return "";
+    let score = 0;
+    if (pw.length >= 12) score += 1;
+    if (pw.length >= 16) score += 1;
+    if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+    if (/[0-9]/.test(pw)) score += 1;
+    if (/[^A-Za-z0-9]/.test(pw)) score += 1;
+    if (score >= 4) return "Kekuatan: Kuat";
+    if (score >= 2) return "Kekuatan: Sedang";
+    return "Kekuatan: Lemah";
+  };
+
+  window.__aegisGeneratedPassword = (pw) => {
+    const passEl = document.getElementById("pw-pass");
+    const strengthEl = document.getElementById("pw-strength");
+    if (passEl) {
+      passEl.value = pw;
+      passEl.type = "text";
+    }
+    if (strengthEl) strengthEl.textContent = evalPwStrength(pw);
+  };
+
+  let pickerActionBusy = false;
+
+  const renderProfilesPicker = (data) => {
+    const grid = document.getElementById("picker-grid");
+    const fb = document.getElementById("picker-feedback");
+    const chkStartup = document.getElementById("picker-show-startup");
+    if (fb && typeof data.profile_feedback === "string") fb.textContent = data.profile_feedback;
+    if (chkStartup) chkStartup.checked = data.show_profile_picker !== false;
+    if (!grid) return;
+
+    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    const activeId = data.active_profile_id || "default";
+    const frag = document.createDocumentFragment();
+    const lockClick = (fn) => {
+      if (pickerActionBusy) return;
+      pickerActionBusy = true;
+      fn();
+      setTimeout(() => {
+        pickerActionBusy = false;
+      }, 1400);
+    };
+
+    for (const p of profiles) {
+      const card = el("div", "picker-card");
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.addEventListener("click", () => {
+        lockClick(() => send({ type: "select_profile_on_launch", id: p.id }));
+      });
+      card.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          lockClick(() => send({ type: "select_profile_on_launch", id: p.id }));
+        }
+      });
+
+      if (p.id !== "default" && p.id !== activeId) {
+        const del = el("button", "picker-card-del", "×");
+        del.type = "button";
+        del.title = `Hapus profil ${p.name}`;
+        del.setAttribute("aria-label", `Hapus profil ${p.name}`);
+        del.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          send({ type: "delete_profile", id: p.id });
+        });
+        card.appendChild(del);
+      }
+
+      const avatarEl = el("div", `picker-card-avatar color-${p.color || "blue"}`);
+      if (p.avatar && p.avatar.startsWith("data:image/")) {
+        const img = document.createElement("img");
+        img.src = p.avatar;
+        img.alt = "";
+        avatarEl.appendChild(img);
+      } else {
+        avatarEl.textContent = (p.name || "P").trim().charAt(0).toUpperCase() || "P";
+      }
+      card.appendChild(avatarEl);
+      card.appendChild(el("div", "picker-card-name", p.name));
+      if (p.email) {
+        card.appendChild(el("div", "picker-card-email", p.email));
+      }
+      if (p.id === activeId) {
+        card.appendChild(el("div", "picker-card-tag", "Sesi saat ini"));
+      }
+      frag.appendChild(card);
+    }
+
+    const addCard = el("button", "picker-card is-add");
+    addCard.type = "button";
+    addCard.appendChild(el("div", "picker-card-avatar is-plus", "+"));
+    addCard.appendChild(el("div", "picker-card-name", "Tambah profil"));
+    addCard.addEventListener("click", () => {
+      lockClick(() => send({ type: "quick_create_profile" }));
+    });
+    frag.appendChild(addCard);
+
+    grid.replaceChildren(frag);
+  };
+
   window.__aegisPageData = (data) => {
     latestData = data;
     document.documentElement.dataset.theme = data.theme_resolved || "light";
@@ -661,6 +1064,10 @@
     else if (page === "history") renderHistory(data);
     else if (page === "downloads") renderDownloads(data);
     else if (page === "extensions") renderExtensions(data);
+    else if (page === "passwords") renderPasswords(data);
+    else if (page === "workspaces") renderWorkspaces(data);
+    else if (page === "reader") renderReader(data);
+    else if (page === "profiles") renderProfilesPicker(data);
     else if (page === "settings") renderSettings(data);
   };
 
@@ -711,6 +1118,112 @@
     if (filter) {
       filter.addEventListener("input", () => {
         if (latestData) renderBookmarks(latestData);
+      });
+    }
+    const exportBtn = document.getElementById("btn-export-bookmarks");
+    if (exportBtn) {
+      exportBtn.addEventListener("click", () => send({ type: "export_bookmarks_html" }));
+    }
+  } else if (page === "passwords") {
+    const form = document.getElementById("add-password-form");
+    const siteEl = document.getElementById("pw-site");
+    const userEl = document.getElementById("pw-user");
+    const passEl = document.getElementById("pw-pass");
+    const filter = document.getElementById("pw-filter");
+    const bwBtn = document.getElementById("btn-open-bitwarden");
+    if (form && siteEl && userEl && passEl) {
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        send({
+          type: "add_password",
+          site: siteEl.value.trim(),
+          username: userEl.value.trim(),
+          password: passEl.value,
+        });
+        siteEl.value = "";
+        userEl.value = "";
+        passEl.value = "";
+      });
+    }
+    if (filter) {
+      filter.addEventListener("input", () => {
+        if (latestData) renderPasswords(latestData);
+      });
+    }
+    if (bwBtn) {
+      bwBtn.addEventListener("click", () => {
+        send({
+          type: "navigate",
+          input: "https://chromewebstore.google.com/detail/bitwarden-password-manage/nngceckbapebfimnlniiiahkandclblb",
+          new_tab: true,
+        });
+      });
+    }
+    const genBtn = document.getElementById("btn-gen-pw");
+    const genLen = document.getElementById("pw-gen-len");
+    const genSym = document.getElementById("pw-gen-sym");
+    const strengthEl = document.getElementById("pw-strength");
+    if (genBtn) {
+      genBtn.addEventListener("click", () => {
+        send({
+          type: "generate_password",
+          length: Number(genLen ? genLen.value : 16) || 16,
+          symbols: Boolean(genSym ? genSym.checked : true),
+        });
+      });
+    }
+    if (passEl && strengthEl) {
+      passEl.addEventListener("input", () => {
+        strengthEl.textContent = evalPwStrength(passEl.value);
+      });
+    }
+  } else if (page === "workspaces") {
+    const form = document.getElementById("save-workspace-form");
+    const nameEl = document.getElementById("ws-name");
+    if (form && nameEl) {
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const name = nameEl.value.trim();
+        if (!name) return;
+        send({ type: "save_workspace", name });
+        nameEl.value = "";
+      });
+    }
+  } else if (page === "reader") {
+    const mainEl = document.getElementById("reader-main");
+    const decBtn = document.getElementById("reader-font-dec");
+    const incBtn = document.getElementById("reader-font-inc");
+    const widthBtn = document.getElementById("reader-width-toggle");
+    const origBtn = document.getElementById("reader-open-orig");
+    const applyFont = () => {
+      if (!mainEl) return;
+      readerFontClasses.forEach((c) => mainEl.classList.remove(c));
+      mainEl.classList.add(readerFontClasses[readerFontIdx]);
+    };
+    applyFont();
+    if (decBtn) decBtn.addEventListener("click", () => {
+      readerFontIdx = Math.max(0, readerFontIdx - 1);
+      applyFont();
+    });
+    if (incBtn) incBtn.addEventListener("click", () => {
+      readerFontIdx = Math.min(readerFontClasses.length - 1, readerFontIdx + 1);
+      applyFont();
+    });
+    if (widthBtn && mainEl) widthBtn.addEventListener("click", () => {
+      readerWide = !readerWide;
+      mainEl.classList.toggle("is-wide", readerWide);
+      widthBtn.textContent = readerWide ? "Nyaman" : "Lebar";
+    });
+    if (origBtn) origBtn.addEventListener("click", () => {
+      if (latestData && latestData.reader_article && latestData.reader_article.url) {
+        send({ type: "navigate", input: latestData.reader_article.url });
+      }
+    });
+  } else if (page === "profiles") {
+    const chkStartup = document.getElementById("picker-show-startup");
+    if (chkStartup) {
+      chkStartup.addEventListener("change", () => {
+        send({ type: "set_show_profile_picker", enabled: chkStartup.checked });
       });
     }
   } else if (page === "history") {
@@ -810,6 +1323,50 @@
       });
     }
     bindCheck("opt-bm-bar", "show_bookmarks_bar");
+    bindCheck("opt-ask-dl", "ask_download_location");
+    bindCheck("opt-ntp-stats", "show_ntp_stats");
+    bindCheck("opt-sleeping", "sleeping_tabs_enabled");
+    bindCheck("opt-check-updates", "check_updates_on_start");
+    const sleepMins = document.getElementById("opt-sleep-mins");
+    if (sleepMins) {
+      sleepMins.addEventListener("change", () => {
+        send({ type: "update_settings", sleep_timeout_mins: Number(sleepMins.value) || 15 });
+      });
+    }
+    const pickWp = document.getElementById("btn-pick-wallpaper");
+    if (pickWp) {
+      pickWp.addEventListener("click", () => send({ type: "pick_custom_wallpaper" }));
+    }
+    const resetWp = document.getElementById("btn-reset-wallpaper");
+    if (resetWp) {
+      resetWp.addEventListener("click", () => send({ type: "reset_custom_wallpaper" }));
+    }
+    const checkUpd = document.getElementById("btn-check-updates");
+    if (checkUpd) {
+      checkUpd.addEventListener("click", () => send({ type: "check_for_updates" }));
+    }
+    const dlUpd = document.getElementById("btn-download-update");
+    if (dlUpd) {
+      dlUpd.addEventListener("click", () => {
+        if (latestData && latestData.update_available && latestData.update_available.release_url) {
+          send({ type: "navigate", input: latestData.update_available.release_url, new_tab: true });
+        }
+      });
+    }
+    const clearDataBtn = document.getElementById("btn-clear-data");
+    if (clearDataBtn) {
+      clearDataBtn.addEventListener("click", () => {
+        const range = document.getElementById("clear-range");
+        const hist = document.getElementById("clear-chk-history");
+        const site = document.getElementById("clear-chk-site");
+        send({
+          type: "clear_browsing_data",
+          range: range ? range.value : "1h",
+          clear_history: hist ? hist.checked : false,
+          clear_site_data: site ? site.checked : false,
+        });
+      });
+    }
     bindCheck("opt-shields", "shields_enabled");
     bindCheck("opt-strip", "tracker_param_stripping");
     bindCheck("opt-https", "https_upgrade");
@@ -830,6 +1387,35 @@
         send({ type: "refresh_filter_lists" });
       });
     }
+    const csForm = document.getElementById("custom-search-form");
+    const csName = document.getElementById("cs-name");
+    const csKw = document.getElementById("cs-keyword");
+    const csUrl = document.getElementById("cs-url");
+    if (csForm && csName && csKw && csUrl) {
+      csForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        send({
+          type: "save_custom_search_engine",
+          name: csName.value.trim(),
+          keyword: csKw.value.trim(),
+          url_template: csUrl.value.trim(),
+        });
+        csName.value = "";
+        csKw.value = "";
+        csUrl.value = "";
+      });
+    }
+    const profForm = document.getElementById("create-profile-form");
+    const profInput = document.getElementById("profile-name-input");
+    if (profForm && profInput) {
+      profForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const name = profInput.value.trim();
+        if (!name) send({ type: "quick_create_profile" });
+        else send({ type: "create_profile", name });
+        profInput.value = "";
+      });
+    }
   }
 
   document.addEventListener("keydown", (ev) => {
@@ -843,6 +1429,12 @@
     } else if (ev.key === "F12") {
       ev.preventDefault();
       send({ type: "toggle_dev_tools" });
+    } else if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && key === "r") {
+      ev.preventDefault();
+      send({ type: "open_reader_mode" });
+    } else if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && key === "t") {
+      ev.preventDefault();
+      send({ type: "translate_page" });
     } else if (ev.ctrlKey && !ev.altKey) {
       if (ev.shiftKey && key === "t") {
         ev.preventDefault();
@@ -853,6 +1445,15 @@
       } else if (ev.shiftKey && key === "b") {
         ev.preventDefault();
         send({ type: "toggle_bookmarks_bar" });
+      } else if (ev.shiftKey && key === "s") {
+        ev.preventDefault();
+        send({ type: "capture_screenshot" });
+      } else if (!ev.shiftKey && key === "k") {
+        ev.preventDefault();
+        send({ type: "open_palette" });
+      } else if (!ev.shiftKey && key === "p") {
+        ev.preventDefault();
+        send({ type: "print_page" });
       } else if (!ev.shiftKey && key === "t") {
         ev.preventDefault();
         send({ type: "new_tab" });

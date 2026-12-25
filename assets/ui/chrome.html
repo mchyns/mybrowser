@@ -96,6 +96,19 @@
           </button>
 
           <button
+            id="btn-pip"
+            class="icon-btn"
+            type="button"
+            title="Picture-in-Picture video"
+            aria-label="Picture-in-Picture"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1.8" y="3" width="12.4" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35" />
+              <rect x="7.8" y="7.5" width="4.8" height="3.8" rx="0.8" fill="currentColor" />
+            </svg>
+          </button>
+
+          <button
             id="btn-shields"
             class="shields-btn"
             type="button"
@@ -143,11 +156,23 @@
               <path d="M8 2.8v7m0 0l-2.8-2.8M8 9.8l2.8-2.8M3.2 12.6h9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span id="download-badge" class="download-badge tabular hidden">0</span>
+            <span id="download-done-dot" class="download-done-dot hidden" aria-hidden="true"></span>
+          </button>
+
+          <button
+            id="btn-profile"
+            class="profile-avatar-btn color-blue"
+            type="button"
+            title="Profil aktif"
+            aria-label="Profil"
+            aria-expanded="false"
+          >
+            <span id="profile-avatar-letter">D</span>
           </button>
 
           <button
             id="btn-menu"
-            class="icon-btn"
+            class="icon-btn badge-host"
             type="button"
             title="Menu MyBrowser"
             aria-label="Menu"
@@ -158,6 +183,7 @@
               <circle cx="8" cy="8" r="1.25" fill="currentColor" />
               <circle cx="8" cy="12.5" r="1.25" fill="currentColor" />
             </svg>
+            <span id="menu-update-dot" class="menu-update-dot hidden" aria-hidden="true"></span>
           </button>
         </div>
       </nav>

@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=../assets/mybrowser.rc");
     println!("cargo:rerun-if-changed=../assets/mybrowser.ico");
+    println!("cargo:rerun-if-changed=../assets/icon-64.rgba");
     println!("cargo:rerun-if-changed=../target/release/mybrowser.exe");
     println!("cargo:rerun-if-changed=../target/release/WebView2Loader.dll");
 

@@ -117,6 +117,30 @@ pub fn handle_internal_request(uri: &str) -> Response<std::borrow::Cow<'static, 
             PAGE_CSP,
             include_bytes!("../assets/ui/pages/extensions.html"),
         ),
+        Some("passwords") | Some("passwords.html") => response(
+            200,
+            "text/html; charset=utf-8",
+            PAGE_CSP,
+            include_bytes!("../assets/ui/pages/passwords.html"),
+        ),
+        Some("workspaces") | Some("workspaces.html") => response(
+            200,
+            "text/html; charset=utf-8",
+            PAGE_CSP,
+            include_bytes!("../assets/ui/pages/workspaces.html"),
+        ),
+        Some("reader") | Some("reader.html") => response(
+            200,
+            "text/html; charset=utf-8",
+            PAGE_CSP,
+            include_bytes!("../assets/ui/pages/reader.html"),
+        ),
+        Some("profiles") | Some("profiles.html") => response(
+            200,
+            "text/html; charset=utf-8",
+            PAGE_CSP,
+            include_bytes!("../assets/ui/pages/profiles.html"),
+        ),
         Some("settings") | Some("settings.html") => response(
             200,
             "text/html; charset=utf-8",
@@ -147,12 +171,18 @@ pub fn handle_internal_request(uri: &str) -> Response<std::borrow::Cow<'static, 
             PAGE_CSP,
             include_bytes!("../assets/ui/logo.png"),
         ),
-        Some("wallpaper.jpg") => response(
-            200,
-            "image/jpeg",
-            PAGE_CSP,
-            include_bytes!("../assets/ui/wallpaper.jpg"),
-        ),
+        Some("wallpaper.jpg") => {
+            if let Some((mime, bytes)) = load_custom_wallpaper() {
+                response_owned(200, mime, PAGE_CSP, bytes)
+            } else {
+                response(
+                    200,
+                    "image/jpeg",
+                    PAGE_CSP,
+                    include_bytes!("../assets/ui/wallpaper.jpg"),
+                )
+            }
+        }
         _ => response(
             404,
             "text/plain; charset=utf-8",
@@ -175,6 +205,47 @@ pub fn extract_safe_path(uri: &str) -> Option<String> {
     }
     let parsed = url::Url::parse(uri).ok()?;
     Some(parsed.path().trim_matches('/').to_ascii_lowercase())
+}
+
+fn load_custom_wallpaper() -> Option<(&'static str, Vec<u8>)> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|p| std::path::PathBuf::from(p).join("AppData").join("Local"))
+        })?;
+    let path = base.join("mybrowser").join("wallpaper.dat");
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() == 0 || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return None;
+    };
+    Some((mime, bytes))
+}
+
+fn response_owned(
+    status: u16,
+    mime: &'static str,
+    csp: &'static str,
+    body: Vec<u8>,
+) -> Response<std::borrow::Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, mime)
+        .header("Content-Security-Policy", csp)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .body(std::borrow::Cow::Owned(body))
+        .expect("dynamic protocol response must be valid")
 }
 
 fn response(

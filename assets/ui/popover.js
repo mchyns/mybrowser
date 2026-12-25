@@ -192,6 +192,10 @@
     header.appendChild(seeAll);
     frag.appendChild(header);
 
+    if (data.banner) {
+      frag.appendChild(el("div", "dl-done-banner", data.banner));
+    }
+
     const items = data.items || [];
     if (items.length === 0) {
       frag.appendChild(
@@ -204,25 +208,70 @@
     const list = el("div", "list-group");
     const statusMap = {
       in_progress: "Mengunduh",
+      paused: "Dijeda",
       completed: "Selesai",
       failed: "Gagal",
+      canceled: "Dibatalkan",
+    };
+    const fmtBytes = (b) => {
+      if (!b || b <= 0) return "0 B";
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+      return `${b} B`;
     };
     for (const d of items.slice(0, 6)) {
-      const btn = el("button", "row-item");
-      btn.type = "button";
+      const card = el("div", "dl-pop-item");
+      const top = el("div", "dl-pop-top");
       const main = el("div", "row-main");
       main.appendChild(el("div", "row-title", d.filename));
-      main.appendChild(el("div", "row-meta", statusMap[d.status] || d.status));
-      btn.appendChild(main);
-      btn.addEventListener("click", () => {
-        if (d.status === "completed") {
-          send({ type: "open_download", id: d.id });
-        } else {
-          send({ type: "reveal_download", id: d.id });
-        }
-        send({ type: "hide_popover" });
-      });
-      list.appendChild(btn);
+      const metaText =
+        d.status === "in_progress" || d.status === "paused"
+          ? d.total_bytes > 0
+            ? `${statusMap[d.status]} | ${fmtBytes(d.bytes_received)} / ${fmtBytes(d.total_bytes)}`
+            : `${statusMap[d.status]} | ${fmtBytes(d.bytes_received)}`
+          : statusMap[d.status] || d.status;
+      main.appendChild(el("div", "row-meta", metaText));
+      top.appendChild(main);
+
+      const acts = el("div", "dl-pop-actions");
+      if (d.status === "in_progress") {
+        const pBtn = el("button", "ext-pop-mini-btn", "Jeda");
+        pBtn.type = "button";
+        pBtn.addEventListener("click", () => send({ type: "pause_download", id: d.id }));
+        const cBtn = el("button", "ext-pop-mini-btn danger", "Batal");
+        cBtn.type = "button";
+        cBtn.addEventListener("click", () => send({ type: "cancel_download", id: d.id }));
+        acts.appendChild(pBtn);
+        acts.appendChild(cBtn);
+      } else if (d.status === "paused") {
+        const rBtn = el("button", "ext-pop-mini-btn", "Lanjut");
+        rBtn.type = "button";
+        rBtn.addEventListener("click", () => send({ type: "resume_download", id: d.id }));
+        const cBtn = el("button", "ext-pop-mini-btn danger", "Batal");
+        cBtn.type = "button";
+        cBtn.addEventListener("click", () => send({ type: "cancel_download", id: d.id }));
+        acts.appendChild(rBtn);
+        acts.appendChild(cBtn);
+      } else {
+        const oBtn = el("button", "ext-pop-mini-btn", d.status === "completed" ? "Buka" : "Folder");
+        oBtn.type = "button";
+        oBtn.addEventListener("click", () => {
+          send({ type: d.status === "completed" ? "open_download" : "reveal_download", id: d.id });
+          send({ type: "hide_popover" });
+        });
+        acts.appendChild(oBtn);
+      }
+      top.appendChild(acts);
+      card.appendChild(top);
+
+      if ((d.status === "in_progress" || d.status === "paused") && d.total_bytes > 0) {
+        const prog = document.createElement("progress");
+        prog.className = "dl-progress";
+        prog.max = 100;
+        prog.value = Math.min(100, Math.round((d.bytes_received * 100) / d.total_bytes));
+        card.appendChild(prog);
+      }
+      list.appendChild(card);
     }
     frag.appendChild(list);
     root.replaceChildren(frag);
@@ -230,6 +279,7 @@
 
   const renderMenu = (data) => {
     const items = [
+      { label: "Command Palette", hint: "Ctrl+K", cmd: { type: "open_palette" } },
       { label: "Tab Baru", hint: "Ctrl+T", cmd: { type: "new_tab" } },
       { label: "Tab Privat", hint: "Ctrl+Shift+N", cmd: { type: "new_tab", private: true } },
       {
@@ -245,11 +295,22 @@
         hint: "Ctrl+Shift+B",
         cmd: { type: "toggle_bookmarks_bar" },
       },
+      { label: "Workspace", hint: "", cmd: { type: "open_internal", page: "workspaces", new_tab: true } },
+      { label: "Brankas Sandi", hint: "", cmd: { type: "open_internal", page: "passwords", new_tab: true } },
       { label: "Riwayat", hint: "Ctrl+H", cmd: { type: "open_internal", page: "history", new_tab: true } },
       { label: "Unduhan", hint: "Ctrl+J", cmd: { type: "open_internal", page: "downloads", new_tab: true } },
       { label: "Ekstensi", hint: "", cmd: { type: "open_internal", page: "extensions", new_tab: true } },
       { divider: true },
+      { label: "Mode Baca (Reader View)", hint: "Alt+R", cmd: { type: "open_reader_mode" } },
+      { label: "Terjemahkan halaman", hint: "Alt+T", cmd: { type: "translate_page" } },
+      { label: "Cetak / Simpan PDF", hint: "Ctrl+P", cmd: { type: "print_page" } },
+      { label: "Screenshot halaman", hint: "Ctrl+Shift+S", cmd: { type: "capture_screenshot" } },
+      { label: "Picture-in-Picture", hint: "", cmd: { type: "toggle_pip" } },
+      { label: "Rapikan tab per domain", hint: "", cmd: { type: "auto_group_tabs_by_domain" } },
+      { label: "Tutup tab duplikat", hint: "", cmd: { type: "close_duplicate_tabs" } },
       { label: `Zoom: ${data.zoom_percent || 100}% (Reset)`, hint: "Ctrl+0", cmd: { type: "zoom_reset" } },
+      { label: "Cari di halaman", hint: "Ctrl+F", cmd: { type: "open_find" } },
+      ...(data.split_active ? [{ label: "Tutup Split View", hint: "", cmd: { type: "close_split_view" } }] : []),
       { label: "Layar Penuh", hint: "F11", cmd: { type: "toggle_fullscreen" } },
       { label: "Buka DevTools", hint: "F12", cmd: { type: "toggle_dev_tools" } },
       { divider: true },
@@ -257,6 +318,19 @@
     ];
 
     const list = el("div", "list-group");
+    if (data.update_available && data.update_available.version) {
+      const upd = el(
+        "button",
+        "menu-update-banner",
+        `Pembaruan v${data.update_available.version} tersedia (Unduh)`
+      );
+      upd.type = "button";
+      upd.addEventListener("click", () => {
+        send({ type: "navigate", input: data.update_available.release_url, new_tab: true });
+        send({ type: "hide_popover" });
+      });
+      list.appendChild(upd);
+    }
     for (const item of items) {
       if (item.divider) {
         list.appendChild(el("div", "divider"));
@@ -574,12 +648,384 @@
     root.replaceChildren(frag);
   };
 
+  let findInputRef = null;
+  let findCountRef = null;
+
+  const renderFind = (data) => {
+    const countText =
+      data.query && data.query.length > 0
+        ? data.total > 0
+          ? `${data.active_index}/${data.total}`
+          : "0/0"
+        : "";
+    if (findInputRef && root.classList.contains("is-find") && root.contains(findInputRef)) {
+      if (findCountRef) findCountRef.textContent = countText;
+      return;
+    }
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "find-input";
+    input.placeholder = "Cari di halaman...";
+    input.value = data.query || "";
+    input.addEventListener("input", () => {
+      send({ type: "find_update", query: input.value, case_sensitive: false });
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        send({ type: ev.shiftKey ? "find_prev" : "find_next" });
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        send({ type: "find_close" });
+      }
+    });
+
+    const countEl = el("span", "find-count tabular", countText);
+
+    const prevBtn = el("button", "find-btn");
+    prevBtn.type = "button";
+    prevBtn.title = "Sebelumnya (Shift+Enter)";
+    prevBtn.appendChild(makeSvg("0 0 12 12", [{ d: "M2.5 7.5L6 4l3.5 3.5", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" }]));
+    prevBtn.addEventListener("click", () => send({ type: "find_prev" }));
+
+    const nextBtn = el("button", "find-btn");
+    nextBtn.type = "button";
+    nextBtn.title = "Berikutnya (Enter)";
+    nextBtn.appendChild(makeSvg("0 0 12 12", [{ d: "M2.5 4.5L6 8l3.5-3.5", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" }]));
+    nextBtn.addEventListener("click", () => send({ type: "find_next" }));
+
+    const closeBtn = el("button", "find-btn");
+    closeBtn.type = "button";
+    closeBtn.title = "Tutup (Esc)";
+    closeBtn.appendChild(makeSvg("0 0 12 12", [{ d: "M2.8 2.8l6.4 6.4m0-6.4L2.8 9.2", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round" }]));
+    closeBtn.addEventListener("click", () => send({ type: "find_close" }));
+
+    findInputRef = input;
+    findCountRef = countEl;
+    root.replaceChildren(input, countEl, prevBtn, nextBtn, closeBtn);
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 20);
+  };
+
+  const renderTabMenu = (data) => {
+    const tid = data.tab_id;
+    const list = el("div", "list-group");
+    const addAction = (label, cmd, disabled = false) => {
+      const btn = el("button", "row-item");
+      btn.type = "button";
+      btn.disabled = disabled;
+      btn.appendChild(el("span", "row-title", label));
+      btn.addEventListener("click", () => {
+        send(cmd);
+        send({ type: "hide_popover" });
+      });
+      list.appendChild(btn);
+    };
+
+    addAction(data.pinned ? "Lepas pin tab" : "Pin tab", { type: "toggle_pin_tab", id: tid });
+    addAction("Duplikat tab", { type: "duplicate_tab", id: tid });
+    addAction(data.muted ? "Aktifkan suara tab" : "Bisukan tab", { type: "toggle_mute_tab", id: tid });
+    if (data.has_split) {
+      addAction("Tutup Split View", { type: "close_split_view" });
+    } else if (!data.is_active) {
+      addAction("Tampilkan di Split View", { type: "open_split_view", tab_id: tid });
+    }
+    if (data.other_window_open) {
+      addAction("Gabungkan ke jendela lain", { type: "merge_tab_to_other_window", id: tid });
+    }
+
+    list.appendChild(el("div", "divider"));
+    list.appendChild(el("div", "section-label", "Grup tab"));
+    const swatches = el("div", "tabmenu-swatches");
+    for (const [color, label] of [
+      ["blue", "Biru"],
+      ["emerald", "Hijau"],
+      ["amber", "Kuning"],
+      ["rose", "Merah"],
+      ["violet", "Ungu"],
+      ["slate", "Abu"],
+    ]) {
+      const sw = el("button", `tabmenu-swatch color-${color}`);
+      sw.type = "button";
+      sw.title = `Grup baru: ${label}`;
+      sw.addEventListener("click", () => {
+        send({ type: "create_tab_group", tab_id: tid, name: label, color });
+        send({ type: "hide_popover" });
+      });
+      swatches.appendChild(sw);
+    }
+    list.appendChild(swatches);
+    for (const g of data.groups || []) {
+      if (g.id !== data.group_id) {
+        addAction(`Masuk grup: ${g.name}`, { type: "add_tab_to_group", tab_id: tid, group_id: g.id });
+      }
+    }
+    if (data.group_id) {
+      addAction("Keluarkan dari grup", { type: "remove_tab_from_group", tab_id: tid });
+    }
+
+    list.appendChild(el("div", "divider"));
+    addAction("Kelompokkan tab per domain", { type: "auto_group_tabs_by_domain" });
+    addAction("Tutup tab duplikat", { type: "close_duplicate_tabs" });
+    addAction("Tutup tab lain", { type: "close_other_tabs", id: tid });
+    addAction("Tutup tab di kanan", { type: "close_tabs_right", id: tid });
+    root.replaceChildren(list);
+  };
+
+  const renderPalette = (data) => {
+    const actions = [
+      { badge: "Aksi", title: "Mode Baca (Reader View)", sub: "Alt+R", cmd: { type: "run_palette_action", action: "reader" } },
+      { badge: "Aksi", title: "Screenshot Halaman (PNG)", sub: "Ctrl+Shift+S", cmd: { type: "run_palette_action", action: "screenshot" } },
+      { badge: "Aksi", title: "Cetak / Simpan PDF", sub: "Ctrl+P", cmd: { type: "run_palette_action", action: "print" } },
+      { badge: "Aksi", title: "Terjemahkan Halaman ke Indonesia", sub: "Alt+T", cmd: { type: "run_palette_action", action: "translate" } },
+      { badge: "Aksi", title: "Kelompokkan Tab per Domain", sub: "Rapikan tab otomatis", cmd: { type: "run_palette_action", action: "auto_group" } },
+      { badge: "Aksi", title: "Tutup Tab Duplikat", sub: "Hapus tab dengan URL sama", cmd: { type: "run_palette_action", action: "close_dupes" } },
+      { badge: "Aksi", title: "Picture-in-Picture Video", sub: "Keluarkan video melayang", cmd: { type: "run_palette_action", action: "pip" } },
+      { badge: "Aksi", title: "Buka Workspace", sub: "Kelola kumpulan tab tersimpan", cmd: { type: "run_palette_action", action: "workspaces" } },
+      { badge: "Aksi", title: "Buka Brankas Sandi", sub: "Vault lokal terenkripsi DPAPI", cmd: { type: "run_palette_action", action: "passwords" } },
+      { badge: "Aksi", title: "Ekspor Bookmark ke HTML", sub: "Format standar Chrome/Brave/Edge", cmd: { type: "run_palette_action", action: "export_bookmarks" } },
+      { badge: "Aksi", title: "Tab Baru", sub: "Ctrl+T", cmd: { type: "run_palette_action", action: "new_tab" } },
+      { badge: "Aksi", title: "Tab Privat", sub: "Ctrl+Shift+N", cmd: { type: "run_palette_action", action: "private_tab" } },
+      { badge: "Aksi", title: "Cari di Halaman", sub: "Ctrl+F", cmd: { type: "run_palette_action", action: "find" } },
+      { badge: "Aksi", title: "Layar Penuh", sub: "F11", cmd: { type: "run_palette_action", action: "fullscreen" } },
+      { badge: "Aksi", title: "Bookmark", sub: "mybrowser://bookmarks", cmd: { type: "run_palette_action", action: "bookmarks" } },
+      { badge: "Aksi", title: "Riwayat", sub: "Ctrl+H", cmd: { type: "run_palette_action", action: "history" } },
+      { badge: "Aksi", title: "Unduhan", sub: "Ctrl+J", cmd: { type: "run_palette_action", action: "downloads" } },
+      { badge: "Aksi", title: "Ekstensi", sub: "mybrowser://extensions", cmd: { type: "run_palette_action", action: "extensions" } },
+      { badge: "Aksi", title: "Pengaturan", sub: "mybrowser://settings", cmd: { type: "run_palette_action", action: "settings" } },
+      { badge: "Aksi", title: "Periksa Pembaruan", sub: "Cek rilis GitHub terbaru", cmd: { type: "run_palette_action", action: "update" } },
+    ];
+    const pool = [];
+    for (const t of data.tabs || []) {
+      pool.push({
+        badge: t.detached ? "Tab (Terpisah)" : "Tab",
+        title: t.title || t.url,
+        sub: t.url || "",
+        cmd: { type: "switch_tab", id: t.id },
+      });
+    }
+    for (const w of data.workspaces || []) {
+      pool.push({
+        badge: "Workspace",
+        title: w.name,
+        sub: `${(w.tabs || []).length} tab tersimpan`,
+        cmd: { type: "open_workspace", id: w.id, replace: false },
+      });
+    }
+    for (const a of actions) pool.push(a);
+    for (const b of data.bookmarks || []) {
+      pool.push({
+        badge: "Bookmark",
+        title: b.title || b.url,
+        sub: b.url,
+        cmd: { type: "navigate", input: b.url },
+      });
+    }
+    for (const h of data.history || []) {
+      pool.push({
+        badge: "Riwayat",
+        title: h.title || h.url,
+        sub: h.url,
+        cmd: { type: "navigate", input: h.url },
+      });
+    }
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "palette-input";
+    input.placeholder = "Cari tab, riwayat, bookmark, workspace, atau aksi...";
+    const listEl = el("div", "palette-list");
+    let visible = [];
+    let selectedIdx = 0;
+
+    const runItem = (item) => {
+      if (!item) return;
+      send(item.cmd);
+      send({ type: "hide_popover" });
+    };
+
+    const redraw = () => {
+      const q = input.value.trim().toLowerCase();
+      visible = pool
+        .filter((it) => {
+          if (!q) return true;
+          return (
+            it.title.toLowerCase().includes(q) ||
+            it.sub.toLowerCase().includes(q) ||
+            it.badge.toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 24);
+      if (selectedIdx >= visible.length) selectedIdx = 0;
+      if (visible.length === 0) {
+        listEl.replaceChildren(el("div", "empty-note", "Tidak ada hasil yang cocok."));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      visible.forEach((it, idx) => {
+        const btn = el("button", `row-item palette-row${idx === selectedIdx ? " is-selected" : ""}`);
+        btn.type = "button";
+        const main = el("div", "row-main");
+        main.appendChild(el("div", "row-title", it.title));
+        main.appendChild(el("div", "row-meta", it.sub));
+        btn.appendChild(main);
+        btn.appendChild(el("span", "row-badge", it.badge));
+        btn.addEventListener("mouseenter", () => {
+          selectedIdx = idx;
+          listEl.querySelectorAll(".palette-row").forEach((n, i) => n.classList.toggle("is-selected", i === idx));
+        });
+        btn.addEventListener("click", () => runItem(it));
+        frag.appendChild(btn);
+      });
+      listEl.replaceChildren(frag);
+    };
+
+    input.addEventListener("input", () => {
+      selectedIdx = 0;
+      redraw();
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (visible.length > 0) {
+          selectedIdx = (selectedIdx + 1) % visible.length;
+          redraw();
+        }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (visible.length > 0) {
+          selectedIdx = (selectedIdx - 1 + visible.length) % visible.length;
+          redraw();
+        }
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        runItem(visible[selectedIdx]);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        send({ type: "hide_popover" });
+      }
+    });
+
+    root.replaceChildren(input, listEl);
+    redraw();
+    setTimeout(() => input.focus(), 20);
+  };
+
+  const renderPermission = (data) => {
+    const frag = document.createDocumentFragment();
+    const head = el("div", "tabcard-head");
+    head.appendChild(el("h2", "panel-title", `Izin ${data.label || "situs"}`));
+    head.appendChild(el("p", "panel-subtitle", `${data.host || "Situs ini"} meminta akses ${(data.label || "izin").toLowerCase()}.`));
+    frag.appendChild(head);
+
+    const rememberLabel = el("label", "perm-remember");
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = true;
+    rememberLabel.append(chk, document.createTextNode("Ingat keputusan untuk situs ini"));
+    frag.appendChild(rememberLabel);
+
+    const actions = el("div", "perm-actions");
+    const denyBtn = el("button", "secondary-btn", "Tolak");
+    denyBtn.type = "button";
+    denyBtn.addEventListener("click", () => {
+      send({ type: "respond_permission", id: data.id, allow: false, remember: chk.checked });
+    });
+    const allowBtn = el("button", "perm-allow-btn", "Izinkan");
+    allowBtn.type = "button";
+    allowBtn.addEventListener("click", () => {
+      send({ type: "respond_permission", id: data.id, allow: true, remember: chk.checked });
+    });
+    actions.append(denyBtn, allowBtn);
+    frag.appendChild(actions);
+    root.replaceChildren(frag);
+  };
+
+  const makeProfileAvatar = (sizeClass, p) => {
+    const wrap = el("div", `prof-avatar ${sizeClass} color-${p.color || "blue"}`);
+    if (p.avatar && p.avatar.startsWith("data:image/")) {
+      const img = document.createElement("img");
+      img.src = p.avatar;
+      img.alt = "";
+      wrap.appendChild(img);
+    } else {
+      wrap.textContent = (p.name || "P").trim().charAt(0).toUpperCase() || "P";
+    }
+    return wrap;
+  };
+
+  const renderProfiles = (data) => {
+    const frag = document.createDocumentFragment();
+    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    const activeId = data.active_profile_id || "default";
+    const active = profiles.find((p) => p.id === activeId) || { id: activeId, name: "Default", color: "blue" };
+
+    const hero = el("div", "prof-pop-hero");
+    hero.appendChild(makeProfileAvatar("lg", active));
+    hero.appendChild(el("div", "prof-pop-name", active.name || "Default"));
+    hero.appendChild(el("div", "prof-pop-sub", active.email || "Login Google untuk sinkron nama & foto"));
+    frag.appendChild(hero);
+
+    const list = el("div", "list-group");
+    const others = profiles.filter((p) => p.id !== activeId);
+    if (others.length > 0) {
+      list.appendChild(el("div", "section-label", "Profil lainnya"));
+      for (const p of others) {
+        const btn = el("button", "row-item");
+        btn.type = "button";
+        btn.appendChild(makeProfileAvatar("sm", p));
+        const main = el("div", "row-main");
+        main.appendChild(el("div", "row-title", p.name));
+        if (p.email) main.appendChild(el("div", "row-meta", p.email));
+        btn.appendChild(main);
+        btn.addEventListener("click", () => {
+          send({ type: "launch_profile", id: p.id });
+          send({ type: "hide_popover" });
+        });
+        list.appendChild(btn);
+      }
+      list.appendChild(el("div", "divider"));
+    }
+
+    const addBtn = el("button", "row-item");
+    addBtn.type = "button";
+    addBtn.appendChild(el("span", "row-title", "+ Tambah profil"));
+    addBtn.addEventListener("click", () => {
+      send({ type: "quick_create_profile" });
+      send({ type: "hide_popover" });
+    });
+    list.appendChild(addBtn);
+
+    const manageBtn = el("button", "row-item");
+    manageBtn.type = "button";
+    manageBtn.appendChild(el("span", "row-title", "Buka semua profil"));
+    manageBtn.addEventListener("click", () => {
+      send({ type: "open_internal", page: "profiles", new_tab: true });
+      send({ type: "hide_popover" });
+    });
+    list.appendChild(manageBtn);
+
+    frag.appendChild(list);
+    root.replaceChildren(frag);
+  };
+
   window.__aegisPopover = (payload) => {
     if (!payload) return;
     document.documentElement.dataset.theme = payload.theme_resolved || "light";
     root.scrollTop = 0;
+    const isFind = payload.kind === "find";
     root.classList.toggle("is-tabcard", payload.kind === "tabcard");
     root.classList.toggle("is-sidebar-add", payload.kind === "sidebar_add");
+    root.classList.toggle("is-find", isFind);
+    root.classList.toggle("is-palette", payload.kind === "palette");
+    root.classList.toggle("is-permission", payload.kind === "permission");
+    if (!isFind) {
+      findInputRef = null;
+      findCountRef = null;
+    }
     if (payload.kind === "omnibox") renderOmnibox(payload);
     else if (payload.kind === "shields") renderShields(payload.shields || {});
     else if (payload.kind === "downloads") renderDownloads(payload);
@@ -587,6 +1033,11 @@
     else if (payload.kind === "menu") renderMenu(payload);
     else if (payload.kind === "tabcard") renderTabCard(payload);
     else if (payload.kind === "sidebar_add") renderSidebarAdd(payload);
+    else if (payload.kind === "find") renderFind(payload);
+    else if (payload.kind === "tabmenu") renderTabMenu(payload);
+    else if (payload.kind === "palette") renderPalette(payload);
+    else if (payload.kind === "permission") renderPermission(payload);
+    else if (payload.kind === "profiles") renderProfiles(payload);
   };
 
   document.addEventListener("keydown", (ev) => {

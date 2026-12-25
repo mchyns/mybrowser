@@ -1,16 +1,16 @@
 # MyBrowser
 
-**[Download MyBrowser v0.1.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** · [Lihat semua Releases](https://github.com/mchyns/mybrowser/releases/latest)
+**[Download MyBrowser v0.6.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** · [Lihat semua Releases](https://github.com/mchyns/mybrowser/releases/latest)
 
-Installer mandiri 1 file (~5,9 MB) tanpa perlu Admin/UAC.
+Installer GUI mandiri 1 file (~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi.
 
 ## Cara Install (untuk Windows 10/11)
 
 1. Klik tombol/link **[Download MyBrowser (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** di atas (atau buka halaman [Releases](https://github.com/mchyns/mybrowser/releases/latest)).
-2. Jalankan `mybrowser-setup.exe` lalu klik **Yes** pada dialog konfirmasi.
+2. Jalankan `mybrowser-setup.exe`, pilih folder instalasi (opsional lewat tombol **Ubah...**), atur pilihan shortcut, lalu klik **Pasang Sekarang**.
    - Bila Windows SmartScreen menampilkan peringatan karena file hasil build lokal belum di-code-sign, pilih **More info -> Run anyway**.
-   - MyBrowser membutuhkan **Microsoft Edge WebView2 Runtime** (sudah bawaan di mayoritas Windows 10/11; installer otomatis mengecek dan mengarahkan ke halaman resmi Microsoft bila belum ada).
-3. Selesai! Aplikasi terpasang di `%LOCALAPPDATA%\Programs\MyBrowser\` lengkap dengan:
+   - MyBrowser membutuhkan **Microsoft Edge WebView2 Runtime** (sudah bawaan di mayoritas Windows 10/11; installer otomatis mengecek dan menyediakan tombol **Unduh WebView2** bila belum ada).
+3. Selesai! Aplikasi terpasang di folder pilihan (default `%LOCALAPPDATA%\Programs\MyBrowser\`) lengkap dengan:
    - Shortcut **Start Menu** dan **Desktop**
    - Akses cepat **`Win+R` -> `mybrowser`**
    - Registrasi browser default di **Settings -> Apps -> Default apps**
@@ -29,7 +29,10 @@ Installer mandiri 1 file (~5,9 MB) tanpa perlu Admin/UAC.
   - Pasang otomatis dari **Chrome Web Store** (tombol pil **`+ Pasang`** di toolbar saat membuka halaman ekstensi, atau tempel URL/ID di `mybrowser://extensions`), dukung CRX2/CRX3, tombol **Perbarui**, dan muat folder unpacked.
 - **Sidebar kanan global**: selalu aktif di semua situs dengan pintasan Bookmark, Riwayat, Unduhan, Ekstensi, Pengaturan, plus tombol **`+`** untuk menyematkan situs aktif ke sidebar.
 - **Tab hover card**: menampilkan judul, domain, dan penggunaan RAM asli proses renderer per tab (dengan guard kursor Win32 agar tidak muncul acak).
-- **DNS Aman (DNS-over-HTTPS)**: pilihan Default sistem, Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), Quad9 (`9.9.9.9`), AdGuard DNS, atau URL DoH kustom HTTPS (`EBWebView\Local State`).
+- **Multi-profil & akun Google**: layar picker ala Chrome (`mybrowser://profiles`), buat profil instan (`Profile 1`, `Profile 2`, dst.), sinkronisasi otomatis nama dan avatar akun Google, serta bisa membuka beberapa profil berbeda bersamaan dalam jendela terpisah (sementara duplikat profil yang sama dicegah).
+- **Produktivitas tab**: drag reorder tab, tarik keluar menjadi jendela terpisah lalu gabungkan lagi tanpa reload, Tab Groups (6 warna, ringkas jadi ikon bila > 3 tab), Split View, Sleeping Tabs, indikator mute audio, Command Palette (`Ctrl+K`), Workspaces, dan tutup tab duplikat otomatis.
+- **Alat bawaan**: Reader Mode (`Alt+R`), Screenshot halaman (`Ctrl+Shift+S`), Picture-in-Picture, Print/Save PDF (`Ctrl+P`), Translate cepat (`Alt+T`), Find in Page (`Ctrl+F`), Password Vault terenkripsi DPAPI (`mybrowser://passwords`) + generator sandi, dialog Save As & notifikasi selesai unduhan, manajemen izin situs, dan impor/ekspor bookmark HTML.
+- **DNS Aman (DNS-over-HTTPS)**: pilihan Default sistem, Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), Quad9 (`9.9.9.9`), OpenDNS, AdGuard DNS, atau URL DoH kustom HTTPS (`EBWebView\Local State`).
 - **Tema & pencarian**: default ikut sistem (Light/Dark) yang disinkronkan ke situs web lewat `SetPreferredColorScheme`; mesin pencari default **Google** dengan pilihan **Brave Search** dan **DuckDuckGo**.
 
 ## Pintasan Keyboard
@@ -59,6 +62,10 @@ Installer mandiri 1 file (~5,9 MB) tanpa perlu Admin/UAC.
 - `mybrowser://downloads`
 - `mybrowser://extensions`
 - `mybrowser://settings`
+- `mybrowser://profiles`
+- `mybrowser://workspaces`
+- `mybrowser://passwords`
+- `mybrowser://reader`
 
 ## Build dari Source
 

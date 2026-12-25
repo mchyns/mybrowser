@@ -1,4 +1,4 @@
-use crate::events::{DnsMode, DnsProvider, SearchEngine, ThemeMode};
+use crate::events::{CustomSearchEngine, DnsMode, DnsProvider, SearchEngine, ThemeMode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -31,19 +31,59 @@ pub struct AppPaths {
     pub session_file: PathBuf,
     pub favicons_file: PathBuf,
     pub extensions_file: PathBuf,
+    pub wallpaper_file: PathBuf,
+    pub workspaces_file: PathBuf,
+    pub passwords_file: PathBuf,
+    pub permissions_file: PathBuf,
+    pub profiles_file: PathBuf,
+    pub profiles_config_file: PathBuf,
+    pub active_profile_id: String,
 }
 
 impl AppPaths {
-    pub fn discover() -> Self {
+    pub fn sanitize_profile_id(raw: &str) -> String {
+        let mut out = String::new();
+        for ch in raw.trim().to_ascii_lowercase().chars() {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                out.push(ch);
+            } else if ch.is_whitespace() && !out.ends_with('-') {
+                out.push('-');
+            }
+        }
+        let cleaned = out.trim_matches('-').to_string();
+        if cleaned.is_empty() {
+            "default".to_string()
+        } else {
+            cleaned.chars().take(32).collect()
+        }
+    }
+
+    pub fn base_root() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Local")))
+            .or_else(|| {
+                std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Local"))
+            })
             .unwrap_or_else(|| PathBuf::from("."));
-        let root = base.join("mybrowser");
+        base.join("mybrowser")
+    }
+
+    pub fn discover_for_profile(profile_id: &str) -> Self {
+        let base_root = Self::base_root();
+        let pid = Self::sanitize_profile_id(profile_id);
+        let root = if pid == "default" {
+            base_root.clone()
+        } else {
+            base_root.join("profiles").join(&pid)
+        };
         let downloads_dir = std::env::var_os("USERPROFILE")
             .map(|p| PathBuf::from(p).join("Downloads"))
             .unwrap_or_else(|| root.join("Downloads"));
-        Self::from_root(root, downloads_dir)
+        let mut paths = Self::from_root(root, downloads_dir);
+        paths.profiles_file = base_root.join("profiles.json");
+        paths.profiles_config_file = base_root.join("profiles_config.json");
+        paths.active_profile_id = pid;
+        paths
     }
 
     pub fn from_root(root: PathBuf, downloads_dir: PathBuf) -> Self {
@@ -58,6 +98,13 @@ impl AppPaths {
             session_file: root.join("session.json"),
             favicons_file: root.join("favicons.json"),
             extensions_file: root.join("extensions.json"),
+            wallpaper_file: root.join("wallpaper.dat"),
+            workspaces_file: root.join("workspaces.json"),
+            passwords_file: root.join("vault.dat"),
+            permissions_file: root.join("permissions.json"),
+            profiles_file: root.join("profiles.json"),
+            profiles_config_file: root.join("profiles_config.json"),
+            active_profile_id: "default".to_string(),
             root,
             downloads_dir,
         }
@@ -103,6 +150,33 @@ pub struct Settings {
     pub dns_provider: DnsProvider,
     pub dns_mode: DnsMode,
     pub dns_custom_url: String,
+    pub sleeping_tabs_enabled: bool,
+    pub sleep_timeout_mins: u64,
+    pub check_updates_on_start: bool,
+    pub show_ntp_stats: bool,
+    pub has_custom_wallpaper: bool,
+    pub ask_download_location: bool,
+    pub custom_search_engines: Vec<CustomSearchEngine>,
+}
+
+pub fn default_custom_search_engines() -> Vec<CustomSearchEngine> {
+    vec![
+        CustomSearchEngine {
+            name: "YouTube".into(),
+            keyword: "@yt".into(),
+            url_template: "https://www.youtube.com/results?search_query=%s".into(),
+        },
+        CustomSearchEngine {
+            name: "GitHub".into(),
+            keyword: "@gh".into(),
+            url_template: "https://github.com/search?q=%s".into(),
+        },
+        CustomSearchEngine {
+            name: "Wikipedia".into(),
+            keyword: "@wiki".into(),
+            url_template: "https://id.wikipedia.org/w/index.php?search=%s".into(),
+        },
+    ]
 }
 
 impl Default for Settings {
@@ -125,6 +199,13 @@ impl Default for Settings {
             dns_provider: DnsProvider::System,
             dns_mode: DnsMode::Automatic,
             dns_custom_url: String::new(),
+            sleeping_tabs_enabled: true,
+            sleep_timeout_mins: 15,
+            check_updates_on_start: true,
+            show_ntp_stats: true,
+            has_custom_wallpaper: false,
+            ask_download_location: true,
+            custom_search_engines: default_custom_search_engines(),
         }
     }
 }
@@ -202,8 +283,10 @@ pub struct HistoryEntry {
 #[serde(rename_all = "snake_case")]
 pub enum DownloadStatus {
     InProgress,
+    Paused,
     Completed,
     Failed,
+    Canceled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +298,12 @@ pub struct DownloadRecord {
     pub status: DownloadStatus,
     pub started_at: u64,
     pub completed_at: Option<u64>,
+    #[serde(default)]
+    pub bytes_received: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub can_resume: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -240,6 +329,36 @@ pub struct StoredExtensionMeta {
     pub pinned: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: u64,
+    pub name: String,
+    pub tabs: Vec<SessionTab>,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordEntry {
+    pub id: u64,
+    pub site: String,
+    pub username: String,
+    pub password: String,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfilesConfig {
+    pub show_on_startup: bool,
+}
+
+impl Default for ProfilesConfig {
+    fn default() -> Self {
+        Self {
+            show_on_startup: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AppStore {
     pub settings: Settings,
@@ -249,10 +368,47 @@ pub struct AppStore {
     pub session: SessionState,
     pub favicons: HashMap<String, String>,
     pub extensions: HashMap<String, StoredExtensionMeta>,
+    pub workspaces: Vec<Workspace>,
+    pub passwords: Vec<PasswordEntry>,
+    pub permissions: HashMap<String, String>,
+    pub profiles: Vec<crate::events::ProfileMeta>,
+    pub profiles_config: ProfilesConfig,
 }
 
 impl AppStore {
     pub fn load(paths: &AppPaths) -> Self {
+        let mut profiles: Vec<crate::events::ProfileMeta> = load_json_or_default(&paths.profiles_file);
+        for p in &mut profiles {
+            if p.color.trim().is_empty() {
+                p.color = "blue".into();
+            }
+            if let Some((head, tail)) = p.name.split_once(',') {
+                let tail_l = tail.to_ascii_lowercase();
+                if tail_l.contains("langganan")
+                    || tail_l.contains("subscription")
+                    || tail_l.contains("google one")
+                    || tail_l.contains("member")
+                {
+                    let clean = head.trim();
+                    if !clean.is_empty() {
+                        p.name = clean.to_string();
+                    }
+                }
+            }
+        }
+        if !profiles.iter().any(|p| p.id == "default") {
+            profiles.insert(
+                0,
+                crate::events::ProfileMeta {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    color: "blue".into(),
+                    email: None,
+                    avatar: None,
+                    avatar_url: None,
+                },
+            );
+        }
         Self {
             settings: load_json_or_default(&paths.settings_file),
             bookmarks: load_json_or_default(&paths.bookmarks_file),
@@ -261,7 +417,87 @@ impl AppStore {
             session: load_json_or_default(&paths.session_file),
             favicons: load_json_or_default(&paths.favicons_file),
             extensions: load_json_or_default(&paths.extensions_file),
+            workspaces: load_json_or_default(&paths.workspaces_file),
+            passwords: load_encrypted_passwords(&paths.passwords_file),
+            permissions: load_json_or_default(&paths.permissions_file),
+            profiles,
+            profiles_config: load_json_or_default(&paths.profiles_config_file),
         }
+    }
+
+    pub fn save_profiles_config(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_json_atomic(&paths.profiles_config_file, &self.profiles_config)
+    }
+
+    pub fn save_permissions(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_json_atomic(&paths.permissions_file, &self.permissions)
+    }
+
+    pub fn save_profiles(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_json_atomic(&paths.profiles_file, &self.profiles)
+    }
+
+    pub fn reload_profiles(&mut self, paths: &AppPaths) {
+        let mut profiles: Vec<crate::events::ProfileMeta> = load_json_or_default(&paths.profiles_file);
+        for p in &mut profiles {
+            if p.color.trim().is_empty() {
+                p.color = "blue".into();
+            }
+            if let Some((head, tail)) = p.name.split_once(',') {
+                let tail_l = tail.to_ascii_lowercase();
+                if tail_l.contains("langganan")
+                    || tail_l.contains("subscription")
+                    || tail_l.contains("google one")
+                    || tail_l.contains("member")
+                {
+                    let clean = head.trim();
+                    if !clean.is_empty() {
+                        p.name = clean.to_string();
+                    }
+                }
+            }
+        }
+        if !profiles.iter().any(|p| p.id == "default") {
+            profiles.insert(
+                0,
+                crate::events::ProfileMeta {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    color: "blue".into(),
+                    email: None,
+                    avatar: None,
+                    avatar_url: None,
+                },
+            );
+        }
+        self.profiles = profiles;
+    }
+
+    pub fn next_profile_name(&self) -> (String, String) {
+        let mut n = 1usize;
+        loop {
+            let id = format!("profile-{n}");
+            if !self.profiles.iter().any(|p| p.id == id) {
+                return (id, format!("Profile {n}"));
+            }
+            n += 1;
+        }
+    }
+
+    pub fn save_workspaces(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_json_atomic(&paths.workspaces_file, &self.workspaces)
+    }
+
+    pub fn next_workspace_id(&self) -> u64 {
+        self.workspaces.iter().map(|w| w.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn save_passwords(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_encrypted_passwords(&paths.passwords_file, &self.passwords)
+    }
+
+    pub fn next_password_id(&self) -> u64 {
+        self.passwords.iter().map(|p| p.id).max().unwrap_or(0) + 1
     }
 
     pub fn save_extensions(&self, paths: &AppPaths) -> std::io::Result<()> {
@@ -412,26 +648,33 @@ impl AppStore {
         }
     }
 
-    pub fn finish_download(&mut self, id: u64, path: Option<PathBuf>, success: bool) {
+    pub fn finish_download(&mut self, id: u64, path: Option<PathBuf>, success: bool, canceled: bool) {
         if let Some(rec) = self.downloads.iter_mut().find(|d| d.id == id) {
-            rec.status = if success {
+            rec.status = if canceled {
+                DownloadStatus::Canceled
+            } else if success {
                 DownloadStatus::Completed
             } else {
                 DownloadStatus::Failed
             };
+            rec.can_resume = false;
             if let Some(p) = path {
                 rec.path = p.to_string_lossy().into_owned();
                 if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                     rec.filename = name.to_string();
                 }
             }
+            if success && rec.total_bytes > 0 {
+                rec.bytes_received = rec.total_bytes;
+            }
             rec.completed_at = Some(now_unix_secs());
         }
     }
 
     pub fn clear_finished_downloads(&mut self) {
-        self.downloads
-            .retain(|d| d.status == DownloadStatus::InProgress);
+        self.downloads.retain(|d| {
+            matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused)
+        });
     }
 
     pub fn next_download_id(&self) -> u64 {
@@ -468,6 +711,113 @@ pub fn save_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result
     let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
     let mut file = fs::File::create(&tmp_path)?;
     file.write_all(&data)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+    use windows::core::PCWSTR;
+
+    let mut in_buf = plain.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: in_buf.len() as u32,
+        pbData: in_buf.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let desc: Vec<u16> = "MyBrowserVault\0".encode_utf16().collect();
+    unsafe {
+        CryptProtectData(
+            &in_blob,
+            PCWSTR(desc.as_ptr()),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("DPAPI encrypt: {e}")))?;
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let encrypted = slice.to_vec();
+        let _ = LocalFree(Some(HLOCAL(out_blob.pbData as *mut _)));
+        Ok(encrypted)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    let mut in_buf = cipher.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: in_buf.len() as u32,
+        pbData: in_buf.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+        .ok()?;
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let plain = slice.to_vec();
+        let _ = LocalFree(Some(HLOCAL(out_blob.pbData as *mut _)));
+        Some(plain)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dpapi_protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    Some(cipher.to_vec())
+}
+
+pub fn load_encrypted_passwords(path: &Path) -> Vec<PasswordEntry> {
+    let Ok(cipher) = fs::read(path) else {
+        return Vec::new();
+    };
+    if cipher.is_empty() {
+        return Vec::new();
+    }
+    let Some(plain) = dpapi_unprotect(&cipher) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&plain).unwrap_or_default()
+}
+
+pub fn save_encrypted_passwords(path: &Path, items: &[PasswordEntry]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let plain = serde_json::to_vec(items)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let cipher = dpapi_protect(&plain)?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault.dat");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
+    let mut file = fs::File::create(&tmp_path)?;
+    file.write_all(&cipher)?;
     file.sync_all()?;
     drop(file);
     fs::rename(&tmp_path, path)?;
@@ -553,10 +903,57 @@ mod tests {
             "https://cloudflare-dns.com/dns-query{?dns}"
         );
 
+        assert_eq!(
+            DnsProvider::OpenDns.template("").as_deref(),
+            Some("https://doh.opendns.com/dns-query{?dns}")
+        );
+        assert_eq!(
+            DnsProvider::OpenDnsFamily.template("").as_deref(),
+            Some("https://doh.familyshield.opendns.com/dns-query{?dns}")
+        );
+
         settings.dns_provider = DnsProvider::Custom;
         settings.dns_custom_url = "http://insecure.example/dns".into();
         assert!(apply_doh_to_local_state(&dir, &settings).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dpapi_vault_roundtrip() {
+        let dir = temp_test_dir("vault");
+        let file = dir.join("vault.dat");
+        let entries = vec![PasswordEntry {
+            id: 1,
+            site: "https://example.com".into(),
+            username: "budi".into(),
+            password: "rahasia-super-aman".into(),
+            updated_at: 100,
+        }];
+        save_encrypted_passwords(&file, &entries).unwrap();
+        let raw = fs::read(&file).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("rahasia-super-aman"));
+        let loaded = load_encrypted_passwords(&file);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].password, "rahasia-super-aman");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizes_profile_ids() {
+        assert_eq!(AppPaths::sanitize_profile_id("  Kerja 2026! "), "kerja-2026");
+        assert_eq!(AppPaths::sanitize_profile_id("///"), "default");
+        assert_eq!(AppPaths::sanitize_profile_id("Kuliah_TI"), "kuliah_ti");
+        let mut store = AppStore::default();
+        assert_eq!(store.next_profile_name(), ("profile-1".into(), "Profile 1".into()));
+        store.profiles.push(crate::events::ProfileMeta {
+            id: "profile-1".into(),
+            name: "Budi".into(),
+            color: "emerald".into(),
+            email: None,
+            avatar: None,
+            avatar_url: None,
+        });
+        assert_eq!(store.next_profile_name(), ("profile-2".into(), "Profile 2".into()));
     }
 }
