@@ -22,10 +22,34 @@
             <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
           </svg>
         </button>
+        <button
+          id="btn-tab-search"
+          class="icon-btn tab-add-btn"
+          type="button"
+          title="Cari tab (Ctrl+Shift+A)"
+          aria-label="Cari tab"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4.2 6.2L8 10l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
 
       <nav class="toolbar" aria-label="Navigasi utama">
         <div class="nav-group">
+          <button
+            id="btn-vtabs-toggle"
+            class="icon-btn"
+            type="button"
+            title="Mode tab vertikal"
+            aria-label="Ubah mode tab vertikal"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="2.8" width="12" height="10.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35" />
+              <path d="M6 2.8v10.4" stroke="currentColor" stroke-width="1.35" />
+            </svg>
+          </button>
           <button id="btn-back" class="icon-btn" type="button" title="Kembali (Alt+Left)" aria-label="Kembali">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M10.5 3.4L5.9 8l4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -93,6 +117,21 @@
               <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
             <span>Pasang</span>
+          </button>
+
+          <button
+            id="btn-media"
+            class="icon-btn media-btn hidden"
+            type="button"
+            title="Kontrol media"
+            aria-label="Kontrol media"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 12.2V4.3l6.2-1.3v7.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="4.6" cy="12.2" r="1.6" fill="currentColor" />
+              <circle cx="10.8" cy="10.8" r="1.6" fill="currentColor" />
+            </svg>
           </button>
 
           <button

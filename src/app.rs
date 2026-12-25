@@ -2,8 +2,8 @@ use crate::downloads::{open_file, reveal_in_explorer};
 use crate::events::{
     ActiveTabState, AppEvent, BookmarkBarItem, BrowserSnapshot, CustomSearchEngine, ExtensionInfo,
     InternalPage, PermissionEntry, PinnedExtensionItem, PopoverKind, ProfileMeta, ReaderArticle,
-    ShieldsPanelState, ShortcutAction, SidebarItemView, ThemeMode, UI_SCHEME, UiCommand,
-    UpdateInfo,
+    ShieldsPanelState, ShortcutAction, SidebarItemView, SiteCookieSummary, ThemeMode, UI_SCHEME,
+    UiCommand, UpdateInfo,
 };
 use crate::extensions::{
     CRX_PROD_VERSION_FALLBACK, detect_webstore_id_from_url, download_and_extract_webstore,
@@ -17,27 +17,31 @@ use crate::omnibox::{
 use crate::protocols::handle_ui_request;
 use crate::shields::ShieldsEngine;
 use crate::storage::{
-    AppPaths, AppStore, DownloadRecord, DownloadStatus, PasswordEntry, SessionState, SessionTab,
-    SidebarItem, StoredExtensionMeta, Workspace, apply_doh_to_local_state, now_unix_secs,
+    AppPaths, AppStore, DownloadRecord, DownloadStatus, PasswordEntry, ReadingItem, SessionState,
+    SessionTab, SidebarItem, StoredExtensionMeta, Workspace, apply_doh_to_local_state,
+    now_unix_secs,
 };
-use crate::tabs::{Tab, TabCreateParams, TabManager, build_tab_webview, content_bounds};
-use crate::updater::{check_latest_release, current_version};
+use crate::tabs::{
+    Tab, TabCreateParams, TabManager, build_tab_webview, content_bounds, content_bounds_with_left,
+};
+use crate::updater::{check_latest_release, current_version, download_and_validate_update};
 use crate::webview_win::{
     SharedDownloads, SharedPermissions, SharedShields, ShieldsRuntimeConfig,
     acquire_profile_instance_lock, add_extension_folder,
     apply_rounded_corners, attach_shortcut_hook, cancel_download, capture_screenshot,
-    clear_browsing_data, extract_google_account, extract_reader_article,
+    clear_browsing_data, delete_site_cookies, extract_google_account, extract_reader_article,
     fetch_google_avatar_data_uri, find_next, find_other_mybrowser_window, find_prev,
     find_profile_window, find_start, find_stop, focus_existing_window, generate_secure_password,
     get_profile7, get_webview2_version, go_back, go_forward, hide_window, install_tab_merge_hook,
-    is_cursor_inside_screen_rect, is_window_or_child_active, list_extensions, mark_profile_window,
+    is_bare_window_focused, is_cursor_inside_screen_rect, is_window_or_child_active, list_extensions, mark_profile_window,
     navigate_webview, new_shared_downloads,
     new_shared_permissions, open_devtools, pause_download, pick_extension_folder,
-    pick_save_html_file, pick_wallpaper_file, query_tab_memory_usage, reload, remove_extension,
-    reparent_webview, replace_extension_folder, respond_permission, resume_download, resume_tab,
-    send_merge_tab, set_extension_enabled, set_memory_usage_low, set_preferred_color_scheme,
-    set_tab_muted, set_window_bg_color, set_zoom_factor, show_print_ui, show_window_no_activate,
-    show_window_top, stop, suspend_tab, toggle_picture_in_picture, window_contains_top_band,
+    pick_save_html_file, pick_wallpaper_file, query_site_cookies, query_tab_memory_usage, reload,
+    remove_extension, reparent_webview, replace_extension_folder, respond_permission,
+    resume_download, resume_tab, send_merge_tab, set_extension_enabled, set_memory_usage_low,
+    set_preferred_color_scheme, set_tab_muted, set_tab_volume, set_window_bg_color,
+    set_zoom_factor, show_print_ui, show_window_no_activate, show_window_top, stop, suspend_tab,
+    toggle_media_playback, toggle_picture_in_picture, window_contains_top_band,
 };
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -52,8 +56,11 @@ use tao::window::{Fullscreen, Icon, Theme, Window, WindowBuilder};
 use wry::{Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 const CHROME_HEIGHT_BASE: f64 = 90.0;
+const CHROME_HEIGHT_VERTICAL: f64 = 48.0;
 const BOOKMARKS_BAR_HEIGHT: f64 = 32.0;
 const SIDEBAR_WIDTH: f64 = 42.0;
+const VTABS_WIDTH_EXPANDED: f64 = 216.0;
+const VTABS_WIDTH_COLLAPSED: f64 = 48.0;
 
 struct LaunchArgs {
     url: Option<String>,
@@ -203,24 +210,45 @@ pub fn run() -> Result<(), String> {
         (230, 236, 245, 255)
     };
 
+    let init_base_h = if store.settings.vertical_tabs {
+        CHROME_HEIGHT_VERTICAL
+    } else {
+        CHROME_HEIGHT_BASE
+    };
+    let init_chrome_h = if store.settings.show_bookmarks_bar {
+        init_base_h + BOOKMARKS_BAR_HEIGHT
+    } else {
+        init_base_h
+    };
     let chrome_webview = build_chrome_webview(
         &main_window,
         init_logical.width,
-        if store.settings.show_bookmarks_bar {
-            CHROME_HEIGHT_BASE + BOOKMARKS_BAR_HEIGHT
-        } else {
-            CHROME_HEIGHT_BASE
-        },
+        init_chrome_h,
         init_bg,
         &mut web_context,
         proxy.clone(),
     )?;
 
-    let init_chrome_h = if store.settings.show_bookmarks_bar {
-        CHROME_HEIGHT_BASE + BOOKMARKS_BAR_HEIGHT
+    let init_vtabs_w = if store.settings.vertical_tabs {
+        if store.settings.vertical_tabs_collapsed {
+            VTABS_WIDTH_COLLAPSED
+        } else {
+            VTABS_WIDTH_EXPANDED
+        }
     } else {
-        CHROME_HEIGHT_BASE
+        0.0
     };
+    let vtabs_webview = build_vtabs_webview(
+        &main_window,
+        init_logical.height,
+        init_chrome_h,
+        init_vtabs_w,
+        store.settings.vertical_tabs,
+        init_bg,
+        &mut web_context,
+        proxy.clone(),
+    )?;
+
     let sidebar_webview = build_sidebar_webview(
         &main_window,
         init_logical.width,
@@ -353,6 +381,7 @@ pub fn run() -> Result<(), String> {
         tabs,
         main_window,
         chrome_webview,
+        vtabs_webview,
         sidebar_webview,
         detached_windows: Vec::new(),
         pending_detaches: Vec::new(),
@@ -374,6 +403,8 @@ pub fn run() -> Result<(), String> {
         last_popover_closed: None,
         hovered_tab: None,
         sidebar_add_anchor_y: 160.0,
+        sidebar_panel_anchor_y: 120.0,
+        popover_anchor_y: None,
         tab_menu_id: None,
         find_query: String::new(),
         find_case_sensitive: false,
@@ -395,6 +426,10 @@ pub fn run() -> Result<(), String> {
         clear_data_feedback: String::new(),
         update_feedback: String::new(),
         update_available: None,
+        update_downloading: false,
+        update_progress_pct: 0,
+        site_cookies_cache: Vec::new(),
+        site_data_feedback: String::new(),
         reader_article: None,
         vault_feedback: String::new(),
         workspace_feedback: String::new(),
@@ -404,6 +439,7 @@ pub fn run() -> Result<(), String> {
         download_banner: String::new(),
         pending_permission: None,
         last_profile_launch: None,
+        pending_newtab_focus: None,
         window_shown: false,
         webview2_version: get_webview2_version()
             .unwrap_or_else(|| CRX_PROD_VERSION_FALLBACK.to_string()),
@@ -529,6 +565,14 @@ pub fn run() -> Result<(), String> {
                                     state.hide_ext_popup();
                                 }
                             }
+                            // After Alt-Tab from another app (e.g. VS Code), Win32 leaves keyboard
+                            // focus on the bare shell HWND where WebView2 accelerator hooks don't fire.
+                            if state.popover == PopoverKind::None
+                                && !state.ext_popup_open
+                                && is_bare_window_focused(state.main_window.hwnd())
+                            {
+                                state.restore_keyboard_focus();
+                            }
                         }
                         WindowEvent::Focused(false) => {
                             if state.popover == PopoverKind::TabCard {
@@ -594,6 +638,21 @@ pub fn run() -> Result<(), String> {
                         }
                         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                             state.relayout_detached(dw_hwnd);
+                        }
+                        WindowEvent::Focused(true) => {
+                            if is_bare_window_focused(dw_hwnd) {
+                                if let Some(dw) = state
+                                    .detached_windows
+                                    .iter()
+                                    .find(|d| d.window.hwnd() == dw_hwnd)
+                                {
+                                    if let Some(tab) = dw.active_tab() {
+                                        let _ = tab.webview.focus();
+                                    } else {
+                                        let _ = dw.chrome_webview.focus();
+                                    }
+                                }
+                            }
                         }
                         WindowEvent::ThemeChanged(new_theme) => {
                             state.system_theme = new_theme;
@@ -717,6 +776,7 @@ struct BrowserState {
     tabs: TabManager,
     main_window: Window,
     chrome_webview: WebView,
+    vtabs_webview: WebView,
     sidebar_webview: WebView,
     detached_windows: Vec<DetachedWindow>,
     pending_detaches: Vec<PendingDetach>,
@@ -738,6 +798,8 @@ struct BrowserState {
     last_popover_closed: Option<(PopoverKind, Instant)>,
     hovered_tab: Option<(u64, f64, f64)>,
     sidebar_add_anchor_y: f64,
+    sidebar_panel_anchor_y: f64,
+    popover_anchor_y: Option<f64>,
     tab_menu_id: Option<u64>,
     find_query: String,
     find_case_sensitive: bool,
@@ -759,6 +821,10 @@ struct BrowserState {
     clear_data_feedback: String,
     update_feedback: String,
     update_available: Option<UpdateInfo>,
+    update_downloading: bool,
+    update_progress_pct: u32,
+    site_cookies_cache: Vec<(String, usize)>,
+    site_data_feedback: String,
     reader_article: Option<ReaderArticle>,
     vault_feedback: String,
     workspace_feedback: String,
@@ -768,6 +834,7 @@ struct BrowserState {
     download_banner: String,
     pending_permission: Option<(u64, String, String, String)>,
     last_profile_launch: Option<(String, Instant)>,
+    pending_newtab_focus: Option<Instant>,
     window_shown: bool,
     webview2_version: String,
     ext_profile_host: Option<WebView>,
@@ -786,10 +853,25 @@ impl BrowserState {
     }
 
     fn chrome_height(&self) -> f64 {
-        if self.store.settings.show_bookmarks_bar {
-            CHROME_HEIGHT_BASE + BOOKMARKS_BAR_HEIGHT
+        let base = if self.store.settings.vertical_tabs {
+            CHROME_HEIGHT_VERTICAL
         } else {
             CHROME_HEIGHT_BASE
+        };
+        if self.store.settings.show_bookmarks_bar {
+            base + BOOKMARKS_BAR_HEIGHT
+        } else {
+            base
+        }
+    }
+
+    fn vtabs_width(&self) -> f64 {
+        if self.is_fullscreen || !self.store.settings.vertical_tabs {
+            0.0
+        } else if self.store.settings.vertical_tabs_collapsed {
+            VTABS_WIDTH_COLLAPSED
+        } else {
+            VTABS_WIDTH_EXPANDED
         }
     }
 
@@ -805,7 +887,13 @@ impl BrowserState {
         } else {
             self.chrome_height()
         };
-        content_bounds(size.width, size.height, chrome_h, self.sidebar_width())
+        content_bounds_with_left(
+            size.width,
+            size.height,
+            chrome_h,
+            self.vtabs_width(),
+            self.sidebar_width(),
+        )
     }
 
     fn relayout(&self) {
@@ -813,26 +901,40 @@ impl BrowserState {
         let size = self.main_window.inner_size().to_logical::<f64>(scale);
         let bar_h = self.chrome_height();
         let chrome_h = if self.is_fullscreen { 0.0 } else { bar_h };
+        let left_w = self.vtabs_width();
         let sb_w = self.sidebar_width();
         let _ = self.chrome_webview.set_visible(!self.is_fullscreen);
+        let _ = self.vtabs_webview.set_visible(!self.is_fullscreen && left_w > 0.0);
         let _ = self.sidebar_webview.set_visible(!self.is_fullscreen);
         if !self.is_fullscreen {
             let _ = self.chrome_webview.set_bounds(Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
                 size: LogicalSize::new(size.width.max(1.0), bar_h).into(),
             });
+            if left_w > 0.0 {
+                let _ = self.vtabs_webview.set_bounds(Rect {
+                    position: LogicalPosition::new(0.0, bar_h).into(),
+                    size: LogicalSize::new(left_w, (size.height - bar_h).max(1.0)).into(),
+                });
+            }
             let _ = self.sidebar_webview.set_bounds(Rect {
                 position: LogicalPosition::new((size.width - sb_w).max(0.0), bar_h).into(),
                 size: LogicalSize::new(sb_w, (size.height - bar_h).max(1.0)).into(),
             });
         }
-        self.tabs
-            .resize_all(content_bounds(size.width, size.height, chrome_h, sb_w));
+        self.tabs.resize_all(content_bounds_with_left(
+            size.width,
+            size.height,
+            chrome_h,
+            left_w,
+            sb_w,
+        ));
     }
 
     fn handle_event(&mut self, event: AppEvent) {
         match event {
             AppEvent::UiCommandFromChrome(raw)
+            | AppEvent::UiCommandFromVtabs(raw)
             | AppEvent::UiCommandFromSidebar(raw)
             | AppEvent::UiCommandFromPopover(raw) => {
                 if let Ok(cmd) = serde_json::from_str::<UiCommand>(&raw) {
@@ -918,6 +1020,9 @@ impl BrowserState {
                     self.sync_detached_chrome(hwnd);
                 } else {
                     self.sync_chrome();
+                    if self.popover == PopoverKind::Media {
+                        self.sync_popover();
+                    }
                 }
             }
             AppEvent::TabSourceChanged { tab_id, url } => {
@@ -965,6 +1070,9 @@ impl BrowserState {
                     self.sync_detached_chrome(hwnd);
                 } else {
                     self.sync_chrome();
+                    if self.popover == PopoverKind::Media {
+                        self.sync_popover();
+                    }
                 }
             }
             AppEvent::TabNavigationStarted { tab_id, url } => {
@@ -1017,6 +1125,12 @@ impl BrowserState {
                     self.store.record_history(&u, &title);
                     let _ = self.store.save_history(&self.paths);
                     if dw_hwnd_sync.is_none() {
+                        self.apply_saved_zoom(tab_id, &u);
+                        if let Some(tab) = self.tabs.tab(tab_id) {
+                            if tab.volume < 0.995 {
+                                set_tab_volume(&tab.webview, (tab.volume * 100.0).round() as u8);
+                            }
+                        }
                         self.persist_session();
                     }
                     if let Some(h) = extract_host(&u) {
@@ -1138,6 +1252,9 @@ impl BrowserState {
                     self.sync_detached_chrome(hwnd);
                 } else {
                     self.sync_chrome();
+                    if self.popover == PopoverKind::Media {
+                        self.sync_popover();
+                    }
                 }
             }
             AppEvent::TabSuspendedChanged { tab_id, sleeping } => {
@@ -1152,6 +1269,9 @@ impl BrowserState {
                     self.sync_detached_chrome(hwnd);
                 } else {
                     self.sync_chrome();
+                    if self.popover == PopoverKind::Media {
+                        self.sync_popover();
+                    }
                 }
             }
             AppEvent::TabFullscreenChanged {
@@ -1228,6 +1348,13 @@ impl BrowserState {
                 can_resume,
             } => {
                 if let Some(rec) = self.store.downloads.iter_mut().find(|d| d.id == id) {
+                    // Never regress a finished/canceled/failed record back to InProgress.
+                    if matches!(
+                        rec.status,
+                        DownloadStatus::Completed | DownloadStatus::Canceled | DownloadStatus::Failed
+                    ) {
+                        return;
+                    }
                     rec.bytes_received = bytes_received;
                     if total_bytes > 0 {
                         rec.total_bytes = total_bytes;
@@ -1326,6 +1453,46 @@ impl BrowserState {
                     self.sync_chrome();
                 }
                 self.sync_internal_pages_matching(InternalPage::Settings);
+            }
+            AppEvent::UpdateDownloadProgress { pct, text } => {
+                self.update_downloading = true;
+                self.update_progress_pct = pct;
+                self.update_feedback = text;
+                self.sync_internal_pages_matching(InternalPage::Settings);
+                if self.popover == PopoverKind::Menu {
+                    self.sync_popover();
+                }
+            }
+            AppEvent::UpdateDownloadFailed(err) => {
+                self.update_downloading = false;
+                self.update_progress_pct = 0;
+                self.update_feedback = err;
+                self.sync_internal_pages_matching(InternalPage::Settings);
+                if self.popover == PopoverKind::Menu {
+                    self.sync_popover();
+                }
+            }
+            AppEvent::UpdateReadyToInstall(exe_path) => {
+                self.update_downloading = false;
+                self.update_progress_pct = 100;
+                self.update_feedback = "Memasang pembaruan dan memulai ulang...".into();
+                self.hide_all_windows();
+                let _ = std::process::Command::new(&exe_path)
+                    .arg("--silent-relaunch")
+                    .spawn();
+                let _ = self.proxy.send_event(AppEvent::ExitApp);
+            }
+            AppEvent::SiteCookiesLoaded(list) => {
+                self.site_cookies_cache = list;
+                self.sync_internal_pages_matching(InternalPage::Settings);
+            }
+            AppEvent::SiteCookiesDeleted { domain, deleted } => {
+                self.site_data_feedback = format!("{deleted} cookie dihapus untuk {domain}.");
+                if let Some(tab) = self.tabs.active_tab() {
+                    query_site_cookies(&tab.webview, self.proxy.clone());
+                } else {
+                    self.sync_internal_pages_matching(InternalPage::Settings);
+                }
             }
             AppEvent::ClearBrowsingDataDone(msg) => {
                 self.clear_data_feedback = msg;
@@ -1811,6 +1978,14 @@ impl BrowserState {
                 } else {
                     self.sync_active_internal_page();
                 }
+                if page == InternalPage::NewTab {
+                    if let Some(at) = self.pending_newtab_focus {
+                        if at.elapsed() < Duration::from_millis(1800) {
+                            self.pending_newtab_focus = None;
+                            self.focus_omnibox_quiet();
+                        }
+                    }
+                }
             }
             UiCommand::NewTab { url, private } => {
                 let target = url
@@ -1854,6 +2029,7 @@ impl BrowserState {
                 self.sync_chrome();
                 self.sync_sidebar();
                 self.persist_session();
+                self.restore_keyboard_focus();
             }
             UiCommand::ReopenClosedTab => {
                 if let Some(entry) = self.tabs.pop_closed_tab() {
@@ -1970,6 +2146,117 @@ impl BrowserState {
             UiCommand::ShowSidebarAdd { anchor_y } => {
                 self.sidebar_add_anchor_y = anchor_y;
                 self.show_popover(PopoverKind::SidebarAdd);
+            }
+            UiCommand::ShowSidebarPanel { kind, anchor_y } => {
+                self.sidebar_panel_anchor_y = anchor_y;
+                if self.popover == kind {
+                    self.hide_popover();
+                } else {
+                    self.show_popover(kind);
+                }
+            }
+            UiCommand::AddReadingItem { title, url } => {
+                let clean_url = url.trim().to_string();
+                if (clean_url.starts_with("https://") || clean_url.starts_with("http://"))
+                    && !self.store.reading_list.iter().any(|r| r.url == clean_url)
+                {
+                    let clean_title = if title.trim().is_empty() {
+                        extract_host(&clean_url).unwrap_or_else(|| clean_url.clone())
+                    } else {
+                        title.trim().to_string()
+                    };
+                    let id = self.store.next_reading_id();
+                    self.store.reading_list.insert(
+                        0,
+                        ReadingItem {
+                            id,
+                            title: clean_title,
+                            url: clean_url,
+                            read: false,
+                            added_at: now_unix_secs(),
+                        },
+                    );
+                    let _ = self.store.save_reading_list(&self.paths);
+                    if self.popover == PopoverKind::ReadingList {
+                        self.sync_popover();
+                    }
+                }
+            }
+            UiCommand::ToggleReadingRead { id } => {
+                if let Some(it) = self.store.reading_list.iter_mut().find(|r| r.id == id) {
+                    it.read = !it.read;
+                    let _ = self.store.save_reading_list(&self.paths);
+                }
+                if self.popover == PopoverKind::ReadingList {
+                    self.sync_popover();
+                }
+            }
+            UiCommand::RemoveReadingItem { id } => {
+                self.store.reading_list.retain(|r| r.id != id);
+                let _ = self.store.save_reading_list(&self.paths);
+                if self.popover == PopoverKind::ReadingList {
+                    self.sync_popover();
+                }
+            }
+            UiCommand::SaveNotes { text } => {
+                self.store.notes_text = text;
+                let _ = self.store.save_notes(&self.paths);
+            }
+            UiCommand::LoadSiteData => {
+                if let Some(tab) = self.tabs.active_tab() {
+                    query_site_cookies(&tab.webview, self.proxy.clone());
+                }
+            }
+            UiCommand::DeleteSiteCookies { domain } => {
+                if let Some(tab) = self.tabs.active_tab() {
+                    delete_site_cookies(&tab.webview, domain, self.proxy.clone());
+                }
+            }
+            UiCommand::ToggleMediaPlayback { id } => {
+                if let Some(tab) = self.tabs.tab(id) {
+                    toggle_media_playback(&tab.webview);
+                }
+            }
+            UiCommand::SetTabVolume { id, volume } => {
+                let pct = volume.min(100);
+                if let Some(tab) = self.tabs.tab_mut(id) {
+                    tab.volume = (pct as f32) / 100.0;
+                    set_tab_volume(&tab.webview, pct);
+                }
+            }
+            UiCommand::ResetSiteZoom { host } => {
+                let h = host.trim().to_ascii_lowercase();
+                self.store.settings.site_zoom.remove(&h);
+                let _ = self.store.save_settings(&self.paths);
+                for tab in self.tabs.tabs() {
+                    if extract_host(&tab.url).as_deref() == Some(h.as_str()) {
+                        set_zoom_factor(&tab.webview, 1.0);
+                    }
+                }
+                if let Some(tab) = self.tabs.active_tab_mut() {
+                    if extract_host(&tab.url).as_deref() == Some(h.as_str()) {
+                        tab.zoom_factor = 1.0;
+                    }
+                }
+                self.sync_chrome();
+                self.sync_internal_pages_matching(InternalPage::Settings);
+            }
+            UiCommand::VtabsReady => {
+                self.sync_vtabs();
+            }
+            UiCommand::ToggleVerticalTabs => {
+                self.store.settings.vertical_tabs = !self.store.settings.vertical_tabs;
+                let _ = self.store.save_settings(&self.paths);
+                self.relayout();
+                self.sync_chrome();
+                self.sync_internal_pages_matching(InternalPage::Settings);
+            }
+            UiCommand::ToggleVerticalTabsCollapse => {
+                self.store.settings.vertical_tabs_collapsed =
+                    !self.store.settings.vertical_tabs_collapsed;
+                let _ = self.store.save_settings(&self.paths);
+                self.relayout();
+                self.sync_chrome();
             }
             UiCommand::DeleteHistoryItem { url } => {
                 self.store.delete_history(&url);
@@ -2122,6 +2409,39 @@ impl BrowserState {
                     let _ = proxy.send_event(AppEvent::UpdateCheckResult(info));
                 });
             }
+            UiCommand::InstallUpdate => {
+                if self.update_downloading {
+                    return;
+                }
+                let Some(info) = self.update_available.clone() else {
+                    self.update_feedback = "Belum ada pembaruan baru yang terdeteksi.".into();
+                    self.sync_internal_pages_matching(InternalPage::Settings);
+                    return;
+                };
+                self.update_downloading = true;
+                self.update_progress_pct = 1;
+                self.update_feedback = format!("Menyiapkan unduhan v{}...", info.version);
+                self.sync_internal_pages_matching(InternalPage::Settings);
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let proxy_cb = proxy.clone();
+                    let res = download_and_validate_update(
+                        &info.download_url,
+                        &info.version,
+                        move |pct, text| {
+                            let _ = proxy_cb.send_event(AppEvent::UpdateDownloadProgress { pct, text });
+                        },
+                    );
+                    match res {
+                        Ok(path) => {
+                            let _ = proxy.send_event(AppEvent::UpdateReadyToInstall(path));
+                        }
+                        Err(err) => {
+                            let _ = proxy.send_event(AppEvent::UpdateDownloadFailed(err));
+                        }
+                    }
+                });
+            }
             UiCommand::OpenFind => {
                 self.show_popover(PopoverKind::Find);
             }
@@ -2164,10 +2484,12 @@ impl BrowserState {
                 id,
                 anchor_x,
                 anchor_width,
+                anchor_y,
             } => {
                 if self.tabs.tab(id).is_some() {
                     self.tab_menu_id = Some(id);
                     self.popover_anchor = (anchor_x, anchor_width);
+                    self.popover_anchor_y = anchor_y;
                     self.show_popover(PopoverKind::TabMenu);
                 }
             }
@@ -2520,6 +2842,8 @@ impl BrowserState {
                 check_updates_on_start,
                 show_ntp_stats,
                 ask_download_location,
+                vertical_tabs,
+                vertical_tabs_collapsed,
             } => {
                 let mut bar_changed = false;
                 let mut theme_changed = false;
@@ -2588,6 +2912,18 @@ impl BrowserState {
                     self.store.settings.ask_download_location = v;
                     self.ask_download_location.store(v, Ordering::Release);
                 }
+                if let Some(v) = vertical_tabs {
+                    if self.store.settings.vertical_tabs != v {
+                        self.store.settings.vertical_tabs = v;
+                        bar_changed = true;
+                    }
+                }
+                if let Some(v) = vertical_tabs_collapsed {
+                    if self.store.settings.vertical_tabs_collapsed != v {
+                        self.store.settings.vertical_tabs_collapsed = v;
+                        bar_changed = true;
+                    }
+                }
                 if dns_changed {
                     match apply_doh_to_local_state(&self.paths.profile_dir, &self.store.settings) {
                         Ok(()) => {
@@ -2642,6 +2978,7 @@ impl BrowserState {
                 id,
                 anchor_x,
                 anchor_width,
+                anchor_y,
             } => {
                 if self.ext_popup_open
                     || (self.popover != PopoverKind::None && self.popover != PopoverKind::TabCard)
@@ -2652,18 +2989,21 @@ impl BrowserState {
                     return;
                 }
                 // Verify the real OS cursor is still physically over this tab rect (prevents ghost popups).
-                if let Ok(origin) = self.main_window.inner_position() {
-                    let scale = self.main_window.scale_factor();
-                    let rx = origin.x as f64 + anchor_x * scale;
-                    let ry = origin.y as f64;
-                    let rw = anchor_width * scale;
-                    let rh = 42.0 * scale;
-                    if !is_cursor_inside_screen_rect(rx, ry, rw, rh) {
-                        return;
+                if anchor_y.is_none() {
+                    if let Ok(origin) = self.main_window.inner_position() {
+                        let scale = self.main_window.scale_factor();
+                        let rx = origin.x as f64 + anchor_x * scale;
+                        let ry = origin.y as f64;
+                        let rw = anchor_width * scale;
+                        let rh = 42.0 * scale;
+                        if !is_cursor_inside_screen_rect(rx, ry, rw, rh) {
+                            return;
+                        }
                     }
                 }
                 self.hovered_tab = Some((id, anchor_x, anchor_width));
                 self.popover_anchor = (anchor_x, anchor_width);
+                self.popover_anchor_y = anchor_y;
                 self.show_popover(PopoverKind::TabCard);
                 if let Some(tab) = self.tabs.tab(id) {
                     query_tab_memory_usage(&tab.webview, id, self.proxy.clone());
@@ -2978,6 +3318,17 @@ impl BrowserState {
                     "translate" => self.handle_command(UiCommand::TranslatePage, None),
                     "close_dupes" => self.handle_command(UiCommand::CloseDuplicateTabs, None),
                     "auto_group" => self.handle_command(UiCommand::AutoGroupTabsByDomain, None),
+                    "vertical_tabs" => self.handle_command(UiCommand::ToggleVerticalTabs, None),
+                    "tab_search" => self.show_popover(PopoverKind::TabSearch),
+                    "media" => self.show_popover(PopoverKind::Media),
+                    "reading_list" => {
+                        self.sidebar_panel_anchor_y = 120.0;
+                        self.show_popover(PopoverKind::ReadingList);
+                    }
+                    "notes" => {
+                        self.sidebar_panel_anchor_y = 160.0;
+                        self.show_popover(PopoverKind::Notes);
+                    }
                     _ => {}
                 }
             }
@@ -3377,6 +3728,13 @@ impl BrowserState {
                     .chrome_webview
                     .evaluate_script("window.__aegisFocusOmnibox && window.__aegisFocusOmnibox();");
             }
+            ShortcutAction::TabSearch => {
+                if self.popover == PopoverKind::TabSearch {
+                    self.hide_popover();
+                } else {
+                    self.show_popover(PopoverKind::TabSearch);
+                }
+            }
             ShortcutAction::Find => {
                 self.show_popover(PopoverKind::Find);
             }
@@ -3535,6 +3893,12 @@ impl BrowserState {
         self.relayout();
         self.sync_chrome();
         self.persist_session();
+        if parse_internal_url(&url) == Some(InternalPage::NewTab) {
+            self.pending_newtab_focus = Some(Instant::now());
+            self.focus_omnibox_quiet_clear();
+        } else if let Some(tab) = self.tabs.active_tab() {
+            let _ = tab.webview.focus();
+        }
     }
 
     fn navigate_tab(&mut self, tab_id: u64, url: String) {
@@ -3575,18 +3939,63 @@ impl BrowserState {
         self.persist_session();
     }
 
+    fn apply_saved_zoom(&mut self, tab_id: u64, url: &str) {
+        let desired = extract_host(url)
+            .and_then(|h| self.store.settings.site_zoom.get(&h).copied())
+            .map(|z| z.clamp(0.5, 3.0))
+            .unwrap_or(1.0);
+        if let Some(tab) = self.tabs.tab_mut(tab_id) {
+            if (tab.zoom_factor - desired).abs() > 0.005 {
+                tab.zoom_factor = desired;
+                set_zoom_factor(&tab.webview, desired);
+            }
+        }
+    }
+
+    fn persist_zoom_for_active(&mut self, factor: f64) {
+        let host = self
+            .tabs
+            .active_tab()
+            .filter(|t| !t.is_internal)
+            .and_then(|t| extract_host(&t.url));
+        if let Some(h) = host {
+            if (factor - 1.0).abs() < 0.01 {
+                self.store.settings.site_zoom.remove(&h);
+            } else {
+                self.store
+                    .settings
+                    .site_zoom
+                    .insert(h, (factor * 100.0).round() / 100.0);
+            }
+            let _ = self.store.save_settings(&self.paths);
+            self.sync_internal_pages_matching(InternalPage::Settings);
+        }
+    }
+
     fn adjust_zoom(&mut self, delta: f64) {
-        if let Some(tab) = self.tabs.active_tab_mut() {
+        let updated = if let Some(tab) = self.tabs.active_tab_mut() {
             tab.zoom_factor = (tab.zoom_factor + delta).clamp(0.5, 3.0);
             set_zoom_factor(&tab.webview, tab.zoom_factor);
+            Some(tab.zoom_factor)
+        } else {
+            None
+        };
+        if let Some(z) = updated {
+            self.persist_zoom_for_active(z);
         }
         self.sync_chrome();
     }
 
     fn set_zoom(&mut self, factor: f64) {
-        if let Some(tab) = self.tabs.active_tab_mut() {
+        let updated = if let Some(tab) = self.tabs.active_tab_mut() {
             tab.zoom_factor = factor.clamp(0.5, 3.0);
             set_zoom_factor(&tab.webview, tab.zoom_factor);
+            Some(tab.zoom_factor)
+        } else {
+            None
+        };
+        if let Some(z) = updated {
+            self.persist_zoom_for_active(z);
         }
         self.sync_chrome();
     }
@@ -3806,12 +4215,52 @@ impl BrowserState {
             PopoverKind::TabCard => {
                 let w = 276.0;
                 let h = 92.0;
-                let x = anchor_x.clamp(8.0, (win_logical.width - w - 8.0).max(8.0));
+                let x = if self.popover_anchor_y.is_some() {
+                    (self.vtabs_width() + 4.0).clamp(8.0, (win_logical.width - w - 8.0).max(8.0))
+                } else {
+                    anchor_x.clamp(8.0, (win_logical.width - w - 8.0).max(8.0))
+                };
                 (w, h, x)
             }
             PopoverKind::SidebarAdd => {
                 let w = 232.0;
                 let h = 98.0;
+                let x = (win_logical.width - self.sidebar_width() - w - 6.0).max(8.0);
+                (w, h, x)
+            }
+            PopoverKind::TabSearch => {
+                let w = 380.0_f64.min((win_logical.width - 28.0).max(280.0));
+                let h = 420.0_f64.min((win_logical.height - self.chrome_height() - 24.0).max(220.0));
+                let x = if self.store.settings.vertical_tabs {
+                    (self.vtabs_width() + 8.0).min((win_logical.width - w - 8.0).max(8.0))
+                } else {
+                    (win_logical.width - self.sidebar_width() - w - 12.0).max(8.0)
+                };
+                (w, h, x)
+            }
+            PopoverKind::Media => {
+                let cnt = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|t| t.playing_audio || t.muted)
+                    .count()
+                    .max(1)
+                    .min(5);
+                let w = 352.0;
+                let h = (64.0 + cnt as f64 * 90.0).min(480.0);
+                let x = (anchor_x + anchor_w - w).clamp(8.0, (win_logical.width - w - 8.0).max(8.0));
+                (w, h, x)
+            }
+            PopoverKind::ReadingList => {
+                let w = 330.0;
+                let h = 420.0_f64.min((win_logical.height - self.chrome_height() - 24.0).max(220.0));
+                let x = (win_logical.width - self.sidebar_width() - w - 6.0).max(8.0);
+                (w, h, x)
+            }
+            PopoverKind::Notes => {
+                let w = 320.0;
+                let h = 360.0_f64.min((win_logical.height - self.chrome_height() - 24.0).max(220.0));
                 let x = (win_logical.width - self.sidebar_width() - w - 6.0).max(8.0);
                 (w, h, x)
             }
@@ -3849,15 +4298,42 @@ impl BrowserState {
                 let group_cnt = self.tabs.groups_summary().len();
                 let w = 248.0;
                 let h = (318.0 + group_cnt as f64 * 32.0).min(460.0);
-                let x = anchor_x.clamp(8.0, (win_logical.width - w - 8.0).max(8.0));
+                let x = if self.popover_anchor_y.is_some() {
+                    (self.vtabs_width() + 4.0).clamp(8.0, (win_logical.width - w - 8.0).max(8.0))
+                } else {
+                    anchor_x.clamp(8.0, (win_logical.width - w - 8.0).max(8.0))
+                };
                 (w, h, x)
             }
             PopoverKind::None => return,
         };
 
         let y_offset = match self.popover {
-            PopoverKind::TabCard | PopoverKind::TabMenu => 42.0,
-            PopoverKind::Omnibox => 86.0,
+            PopoverKind::TabCard | PopoverKind::TabMenu => {
+                if let Some(ay) = self.popover_anchor_y {
+                    (self.chrome_height() + ay).clamp(
+                        self.chrome_height() + 4.0,
+                        (win_logical.height - height - 10.0).max(self.chrome_height() + 4.0),
+                    )
+                } else {
+                    42.0
+                }
+            }
+            PopoverKind::Omnibox => {
+                if self.store.settings.vertical_tabs {
+                    44.0
+                } else {
+                    86.0
+                }
+            }
+            PopoverKind::TabSearch => self.chrome_height() + 8.0,
+            PopoverKind::ReadingList | PopoverKind::Notes => {
+                let raw_y = self.chrome_height() + self.sidebar_panel_anchor_y - 12.0;
+                raw_y.clamp(
+                    self.chrome_height() + 8.0,
+                    (win_logical.height - height - 10.0).max(self.chrome_height() + 8.0),
+                )
+            }
             PopoverKind::Find => self.chrome_height() + 8.0,
             PopoverKind::Palette => self.chrome_height() + 26.0,
             PopoverKind::SidebarAdd => {
@@ -3959,6 +4435,14 @@ impl BrowserState {
             })
             .collect();
 
+        let media_active_count = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|t| t.playing_audio || t.muted)
+            .count();
+        let media_playing = self.tabs.tabs().iter().any(|t| t.playing_audio && !t.muted);
+
         let snapshot = BrowserSnapshot {
             tabs: tab_summaries,
             active_tab,
@@ -3979,12 +4463,45 @@ impl BrowserState {
             other_window_open: !self.detached_windows.is_empty()
                 || find_other_mybrowser_window(self.main_window.hwnd(), None).is_some(),
             active_profile: Some(self.active_profile_meta()),
+            vertical_tabs: self.store.settings.vertical_tabs,
+            vertical_tabs_collapsed: self.store.settings.vertical_tabs_collapsed,
+            media_active_count,
+            media_playing,
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
             let _ = self
                 .chrome_webview
                 .evaluate_script(&format!("window.__aegisSync && window.__aegisSync({json});"));
+        }
+        self.sync_vtabs();
+    }
+
+    fn sync_vtabs(&self) {
+        if !self.store.settings.vertical_tabs {
+            return;
+        }
+        let cfg = self.shields.config.borrow();
+        let tab_summaries: Vec<_> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|t| {
+                let s_on = !t.is_internal && cfg.is_enabled_for_url(&t.url);
+                t.summary(s_on)
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "theme_resolved": self.resolved_theme(),
+            "collapsed": self.store.settings.vertical_tabs_collapsed,
+            "active_id": self.tabs.active_id(),
+            "groups": self.tabs.groups_summary(),
+            "tabs": tab_summaries,
+        });
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = self
+                .vtabs_webview
+                .evaluate_script(&format!("window.__aegisVtabs && window.__aegisVtabs({json});"));
         }
     }
 
@@ -4103,6 +4620,97 @@ impl BrowserState {
                     "show_bookmarks_bar": self.store.settings.show_bookmarks_bar,
                     "split_active": self.tabs.split_secondary_id().is_some(),
                     "update_available": self.update_available,
+                    "update_downloading": self.update_downloading,
+                    "update_progress_pct": self.update_progress_pct,
+                    "vertical_tabs": self.store.settings.vertical_tabs,
+                })
+            }
+            PopoverKind::TabSearch => {
+                let active_id = self.tabs.active_id();
+                let tabs_list: Vec<serde_json::Value> = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "id": t.id,
+                            "title": t.title,
+                            "url": t.url,
+                            "display_url": display_url(&t.url),
+                            "favicon": t.favicon,
+                            "active": Some(t.id) == active_id,
+                            "playing_audio": t.playing_audio,
+                            "muted": t.muted,
+                        })
+                    })
+                    .collect();
+                let closed: Vec<serde_json::Value> = self
+                    .tabs
+                    .closed_tabs_recent(8)
+                    .into_iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "url": c.url,
+                            "display_url": display_url(&c.url),
+                            "is_private": c.is_private,
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "kind": "tab_search",
+                    "theme_resolved": theme,
+                    "tabs": tabs_list,
+                    "closed_tabs": closed,
+                })
+            }
+            PopoverKind::Media => {
+                let items: Vec<serde_json::Value> = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|t| t.playing_audio || t.muted)
+                    .map(|t| {
+                        serde_json::json!({
+                            "id": t.id,
+                            "title": t.title,
+                            "display_url": display_url(&t.url),
+                            "favicon": t.favicon,
+                            "playing_audio": t.playing_audio,
+                            "muted": t.muted,
+                            "volume": (t.volume * 100.0).round() as u8,
+                            "active": Some(t.id) == self.tabs.active_id(),
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "kind": "media",
+                    "theme_resolved": theme,
+                    "items": items,
+                })
+            }
+            PopoverKind::ReadingList => {
+                let active = self.tabs.active_tab();
+                let active_web = active
+                    .filter(|t| !t.is_internal && (t.url.starts_with("https://") || t.url.starts_with("http://")))
+                    .map(|t| {
+                        serde_json::json!({
+                            "title": t.title,
+                            "url": t.url,
+                            "saved": self.store.reading_list.iter().any(|r| r.url == t.url),
+                        })
+                    });
+                serde_json::json!({
+                    "kind": "reading_list",
+                    "theme_resolved": theme,
+                    "items": self.store.reading_list,
+                    "active_page": active_web,
+                })
+            }
+            PopoverKind::Notes => {
+                serde_json::json!({
+                    "kind": "notes",
+                    "theme_resolved": theme,
+                    "text": self.store.notes_text,
                 })
             }
             PopoverKind::Find => {
@@ -4439,6 +5047,45 @@ impl BrowserState {
         }
     }
 
+    fn build_site_cookie_summaries(&self) -> Vec<SiteCookieSummary> {
+        let mut map: HashMap<String, SiteCookieSummary> = HashMap::new();
+        for (dom, count) in &self.site_cookies_cache {
+            map.entry(dom.clone()).or_insert_with(|| SiteCookieSummary {
+                domain: dom.clone(),
+                cookie_count: *count,
+                has_permission: false,
+                zoom_percent: None,
+            }).cookie_count = *count;
+        }
+        for key in self.store.permissions.keys() {
+            if let Some((host, _)) = key.split_once('|') {
+                let h = host.trim().to_ascii_lowercase();
+                if !h.is_empty() {
+                    map.entry(h.clone()).or_insert_with(|| SiteCookieSummary {
+                        domain: h,
+                        cookie_count: 0,
+                        has_permission: true,
+                        zoom_percent: None,
+                    }).has_permission = true;
+                }
+            }
+        }
+        for (host, z) in &self.store.settings.site_zoom {
+            let h = host.trim().to_ascii_lowercase();
+            if !h.is_empty() {
+                map.entry(h.clone()).or_insert_with(|| SiteCookieSummary {
+                    domain: h,
+                    cookie_count: 0,
+                    has_permission: false,
+                    zoom_percent: None,
+                }).zoom_percent = Some((z * 100.0).round() as u32);
+            }
+        }
+        let mut out: Vec<SiteCookieSummary> = map.into_values().collect();
+        out.sort_by(|a, b| b.cookie_count.cmp(&a.cookie_count).then_with(|| a.domain.cmp(&b.domain)));
+        out
+    }
+
     fn send_page_data(&self, tab_id: u64, _page: InternalPage) {
         let Some(tab) = self.tabs.tab(tab_id) else {
             return;
@@ -4467,6 +5114,20 @@ impl BrowserState {
             "clear_data_feedback": self.clear_data_feedback,
             "update_feedback": self.update_feedback,
             "update_available": self.update_available,
+            "update_downloading": self.update_downloading,
+            "update_progress_pct": self.update_progress_pct,
+            "site_data_feedback": self.site_data_feedback,
+            "site_cookies": self.build_site_cookie_summaries(),
+            "site_zoom_list": self
+                .store
+                .settings
+                .site_zoom
+                .iter()
+                .map(|(h, z)| serde_json::json!({
+                    "host": h,
+                    "zoom_percent": (z * 100.0).round() as u32,
+                }))
+                .collect::<Vec<_>>(),
             "workspaces": self.store.workspaces,
             "workspace_feedback": self.workspace_feedback,
             "passwords": self.store.passwords,
@@ -5065,6 +5726,7 @@ impl BrowserState {
             blocked_count: 0,
             recent_blocked: VecDeque::new(),
             zoom_factor: 1.0,
+            volume: 1.0,
             webview: wv,
         });
         dw.switch_to(tab_id);
@@ -5233,6 +5895,10 @@ impl BrowserState {
             update_available: None,
             other_window_open: true,
             active_profile: Some(self.active_profile_meta()),
+            vertical_tabs: false,
+            vertical_tabs_collapsed: false,
+            media_active_count: 0,
+            media_playing: false,
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -5292,6 +5958,32 @@ impl BrowserState {
         self.relayout();
     }
 
+    fn focus_omnibox_quiet(&self) {
+        let _ = self.chrome_webview.focus();
+        let _ = self
+            .chrome_webview
+            .evaluate_script("window.__aegisFocusOmnibox && window.__aegisFocusOmnibox(true, false);");
+    }
+
+    fn focus_omnibox_quiet_clear(&self) {
+        let _ = self.chrome_webview.focus();
+        let _ = self
+            .chrome_webview
+            .evaluate_script("window.__aegisFocusOmnibox && window.__aegisFocusOmnibox(true, true);");
+    }
+
+    fn restore_keyboard_focus(&self) {
+        let Some(tab) = self.tabs.active_tab() else {
+            let _ = self.chrome_webview.focus();
+            return;
+        };
+        if parse_internal_url(&tab.url) == Some(InternalPage::NewTab) {
+            self.focus_omnibox_quiet();
+        } else {
+            let _ = tab.webview.focus();
+        }
+    }
+
     fn reveal_main_window(&mut self) {
         if self.window_shown {
             return;
@@ -5303,6 +5995,15 @@ impl BrowserState {
         }
         self.relayout();
         let _ = self.main_window.set_focus();
+        let is_newtab = self
+            .tabs
+            .active_tab()
+            .and_then(|t| parse_internal_url(&t.url))
+            == Some(InternalPage::NewTab);
+        if is_newtab {
+            self.pending_newtab_focus = Some(Instant::now());
+            self.focus_omnibox_quiet();
+        }
     }
 
     fn hide_all_windows(&self) {
@@ -5452,6 +6153,45 @@ fn build_detached_chrome_webview(
 
     if let Err(err) = attach_shortcut_hook(&webview.controller(), proxy) {
         eprintln!("mybrowser: warning attaching detached chrome shortcut hook: {err}");
+    }
+    Ok(webview)
+}
+
+fn build_vtabs_webview(
+    window: &Window,
+    win_height: f64,
+    chrome_height: f64,
+    width: f64,
+    visible: bool,
+    bg: (u8, u8, u8, u8),
+    context: &mut WebContext,
+    proxy: EventLoopProxy<AppEvent>,
+) -> Result<WebView, String> {
+    let proxy_ipc = proxy.clone();
+    let w = width.max(VTABS_WIDTH_COLLAPSED);
+    let webview = WebViewBuilder::new_with_web_context(context)
+        .with_browser_extensions_enabled(true)
+        .with_profile_name("chromeui")
+        .with_custom_protocol(UI_SCHEME.into(), |_id, req| {
+            handle_ui_request(&req.uri().to_string())
+        })
+        .with_ipc_handler(move |req| {
+            if is_ui_url(&req.uri().to_string()) {
+                let _ = proxy_ipc.send_event(AppEvent::UiCommandFromVtabs(req.body().clone()));
+            }
+        })
+        .with_bounds(Rect {
+            position: LogicalPosition::new(0.0, chrome_height).into(),
+            size: LogicalSize::new(w, (win_height - chrome_height).max(1.0)).into(),
+        })
+        .with_visible(visible)
+        .with_background_color(bg)
+        .with_url(&format!("http://{UI_SCHEME}.localhost/vtabs"))
+        .build_as_child(window)
+        .map_err(|e| format!("Gagal membuat Vertical Tabs WebView2: {e}"))?;
+
+    if let Err(err) = attach_shortcut_hook(&webview.controller(), proxy) {
+        eprintln!("mybrowser: warning attaching vtabs shortcut hook: {err}");
     }
     Ok(webview)
 }

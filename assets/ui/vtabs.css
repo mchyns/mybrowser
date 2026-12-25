@@ -1,0 +1,361 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  user-select: none;
+}
+
+.vtabs-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  gap: 6px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-chrome);
+}
+
+.vtabs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 4px;
+}
+
+.vtabs-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.vtabs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vt-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vt-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vt-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.vt-new-btn {
+  height: 32px;
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vt-new-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.vt-new-btn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.vtabs-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 1px;
+}
+
+.vtabs-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.vtabs-list::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+.vt-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vt-group-header:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vt-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.vt-group-blue { background: #3b82f6; }
+.vt-group-green { background: #22c55e; }
+.vt-group-amber { background: #f59e0b; }
+.vt-group-red { background: #ef4444; }
+.vt-group-purple { background: #a855f7; }
+.vt-group-slate { background: #64748b; }
+
+.vt-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 6px 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vt-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vt-tab.active {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.vt-tab.sleeping {
+  opacity: 0.62;
+}
+
+.vt-tab.dragging {
+  opacity: 0.45;
+}
+
+.vt-tab.drag-over {
+  border-top: 2px solid var(--accent);
+}
+
+.vt-fav {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.vt-fav-fallback {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vt-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vt-audio {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.vt-audio svg {
+  width: 12px;
+  height: 12px;
+}
+
+.vt-close {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.vt-tab:hover .vt-close,
+.vt-tab.active .vt-close {
+  opacity: 0.85;
+}
+
+.vt-close:hover {
+  opacity: 1;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vt-close svg {
+  width: 11px;
+  height: 11px;
+}
+
+.vtabs-footer {
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.vt-footer-btn {
+  width: 100%;
+  height: 30px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.vt-footer-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vt-footer-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Collapsed icon-only rail */
+body.collapsed .vtabs-root {
+  padding: 6px 4px;
+  align-items: center;
+}
+
+body.collapsed .vtabs-heading,
+body.collapsed .vt-new-label,
+body.collapsed .vt-title,
+body.collapsed .vt-close,
+body.collapsed .vt-audio,
+body.collapsed .vt-footer-label,
+body.collapsed .vt-group-header span:last-child,
+body.collapsed #btn-vtabs-search {
+  display: none;
+}
+
+body.collapsed .vtabs-header {
+  justify-content: center;
+  padding: 0;
+}
+
+body.collapsed #btn-vtabs-collapse svg {
+  transform: rotate(180deg);
+}
+
+body.collapsed .vt-new-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+
+body.collapsed .vtabs-list {
+  width: 100%;
+  align-items: center;
+}
+
+body.collapsed .vt-tab {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+body.collapsed .vt-group-header {
+  justify-content: center;
+  padding: 4px;
+}
+
+body.collapsed .vt-footer-btn {
+  width: 34px;
+  padding: 0;
+}

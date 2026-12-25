@@ -280,6 +280,12 @@
   const renderMenu = (data) => {
     const items = [
       { label: "Command Palette", hint: "Ctrl+K", cmd: { type: "open_palette" } },
+      { label: "Cari Tab", hint: "Ctrl+Shift+A", cmd: { type: "show_popover", kind: "tabsearch" } },
+      {
+        label: data.vertical_tabs ? "Matikan Tab Vertikal" : "Aktifkan Tab Vertikal",
+        hint: "",
+        cmd: { type: "toggle_vertical_tabs" },
+      },
       { label: "Tab Baru", hint: "Ctrl+T", cmd: { type: "new_tab" } },
       { label: "Tab Privat", hint: "Ctrl+Shift+N", cmd: { type: "new_tab", private: true } },
       {
@@ -319,14 +325,19 @@
 
     const list = el("div", "list-group");
     if (data.update_available && data.update_available.version) {
+      const downloading = Boolean(data.update_downloading);
+      const pct = data.update_progress_pct || 0;
       const upd = el(
         "button",
         "menu-update-banner",
-        `Pembaruan v${data.update_available.version} tersedia (Unduh)`
+        downloading
+          ? `Mengunduh v${data.update_available.version}... ${pct}%`
+          : `Perbarui otomatis ke v${data.update_available.version}`
       );
       upd.type = "button";
+      upd.disabled = downloading;
       upd.addEventListener("click", () => {
-        send({ type: "navigate", input: data.update_available.release_url, new_tab: true });
+        send({ type: "install_update" });
         send({ type: "hide_popover" });
       });
       list.appendChild(upd);
@@ -777,6 +788,11 @@
 
   const renderPalette = (data) => {
     const actions = [
+      { badge: "Aksi", title: "Toggle Tab Vertikal", sub: "Pindahkan tab ke panel kiri", cmd: { type: "run_palette_action", action: "vertical_tabs" } },
+      { badge: "Aksi", title: "Cari Tab Cepat", sub: "Ctrl+Shift+A", cmd: { type: "run_palette_action", action: "tab_search" } },
+      { badge: "Aksi", title: "Kontrol Media", sub: "Putar / jeda / bisukan tab media", cmd: { type: "run_palette_action", action: "media" } },
+      { badge: "Aksi", title: "Daftar Baca (Reading List)", sub: "Artikel baca nanti di sidebar", cmd: { type: "run_palette_action", action: "reading_list" } },
+      { badge: "Aksi", title: "Catatan Cepat (Notes)", sub: "Notepad lokal di sidebar", cmd: { type: "run_palette_action", action: "notes" } },
       { badge: "Aksi", title: "Mode Baca (Reader View)", sub: "Alt+R", cmd: { type: "run_palette_action", action: "reader" } },
       { badge: "Aksi", title: "Screenshot Halaman (PNG)", sub: "Ctrl+Shift+S", cmd: { type: "run_palette_action", action: "screenshot" } },
       { badge: "Aksi", title: "Cetak / Simpan PDF", sub: "Ctrl+P", cmd: { type: "run_palette_action", action: "print" } },
@@ -1012,6 +1028,324 @@
     root.replaceChildren(frag);
   };
 
+  const renderTabSearch = (data) => {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "palette-input";
+    input.placeholder = "Cari tab terbuka atau baru ditutup...";
+    const listEl = el("div", "palette-list");
+    let visibleOpen = [];
+    let selectedIdx = 0;
+
+    const redraw = () => {
+      const q = input.value.trim().toLowerCase();
+      const openTabs = (data.tabs || []).filter((t) => {
+        if (!q) return true;
+        return (t.title || "").toLowerCase().includes(q) || (t.url || "").toLowerCase().includes(q);
+      });
+      const closedTabs = (data.closed_tabs || []).filter((c) => {
+        if (!q) return true;
+        return (c.url || "").toLowerCase().includes(q);
+      });
+      visibleOpen = openTabs;
+      if (selectedIdx >= visibleOpen.length) selectedIdx = 0;
+
+      const frag = document.createDocumentFragment();
+      if (openTabs.length > 0) {
+        frag.appendChild(el("div", "section-label", `Tab terbuka (${openTabs.length})`));
+        openTabs.forEach((t, idx) => {
+          const wrap = el("div", "ts-row");
+          const btn = el("button", `row-item palette-row${idx === selectedIdx ? " is-selected" : ""}`);
+          btn.type = "button";
+          btn.appendChild(createKindIcon({ favicon: t.favicon, kind: "url" }));
+          const main = el("div", "row-main");
+          main.appendChild(el("div", "row-title", t.title || t.display_url || "Tab"));
+          main.appendChild(el("div", "row-meta", t.display_url || ""));
+          btn.appendChild(main);
+          if (t.active) btn.appendChild(el("span", "row-badge", "Aktif"));
+          btn.addEventListener("click", () => {
+            send({ type: "switch_tab", id: t.id });
+            send({ type: "hide_popover" });
+          });
+          const closeBtn = el("button", "ts-close-btn", "x");
+          closeBtn.type = "button";
+          closeBtn.title = "Tutup tab";
+          closeBtn.setAttribute("aria-label", `Tutup ${t.title || "tab"}`);
+          closeBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            send({ type: "close_tab", id: t.id });
+            data.tabs = (data.tabs || []).filter((x) => x.id !== t.id);
+            redraw();
+          });
+          wrap.append(btn, closeBtn);
+          frag.appendChild(wrap);
+        });
+      }
+      if (closedTabs.length > 0) {
+        frag.appendChild(el("div", "section-label", "Baru saja ditutup"));
+        for (const c of closedTabs) {
+          const btn = el("button", "row-item");
+          btn.type = "button";
+          const main = el("div", "row-main");
+          main.appendChild(el("div", "row-title", c.display_url || c.url));
+          main.appendChild(el("div", "row-meta", c.is_private ? "Tab privat" : "Buka lagi di tab baru"));
+          btn.appendChild(main);
+          btn.addEventListener("click", () => {
+            send({ type: "navigate", input: c.url, new_tab: true });
+            send({ type: "hide_popover" });
+          });
+          frag.appendChild(btn);
+        }
+      }
+      if (openTabs.length === 0 && closedTabs.length === 0) {
+        frag.appendChild(el("div", "empty-note", "Tidak ada tab yang cocok dengan pencarian."));
+      }
+      listEl.replaceChildren(frag);
+    };
+
+    input.addEventListener("input", () => {
+      selectedIdx = 0;
+      redraw();
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown" && visibleOpen.length > 0) {
+        ev.preventDefault();
+        selectedIdx = (selectedIdx + 1) % visibleOpen.length;
+        redraw();
+      } else if (ev.key === "ArrowUp" && visibleOpen.length > 0) {
+        ev.preventDefault();
+        selectedIdx = (selectedIdx - 1 + visibleOpen.length) % visibleOpen.length;
+        redraw();
+      } else if (ev.key === "Enter" && visibleOpen[selectedIdx]) {
+        ev.preventDefault();
+        send({ type: "switch_tab", id: visibleOpen[selectedIdx].id });
+        send({ type: "hide_popover" });
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        send({ type: "hide_popover" });
+      }
+    });
+
+    root.replaceChildren(input, listEl);
+    redraw();
+    setTimeout(() => input.focus(), 20);
+  };
+
+  let isDraggingMediaVol = false;
+  const mediaVolTimers = new Map();
+
+  const renderMedia = (data) => {
+    if (isDraggingMediaVol) return;
+    const frag = document.createDocumentFragment();
+    const header = el("div", "panel-header");
+    header.appendChild(el("h2", "panel-title", "Kontrol Media & Volume"));
+    frag.appendChild(header);
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (items.length === 0) {
+      frag.appendChild(el("div", "empty-note", "Tidak ada tab yang sedang memutar audio atau video."));
+      root.replaceChildren(frag);
+      return;
+    }
+
+    const list = el("div", "list-group");
+    for (const m of items) {
+      const card = el("div", "media-card media-card-col");
+      const top = el("div", "media-card-top");
+      top.appendChild(createKindIcon({ favicon: m.favicon, kind: "url" }));
+      const main = el("div", "row-main");
+      main.appendChild(el("div", "row-title", m.title || m.display_url || "Media"));
+      main.appendChild(
+        el("div", "row-meta", m.muted ? "Dibisukan" : m.playing_audio ? "Sedang memutar" : "Dijeda")
+      );
+      const acts = el("div", "media-card-actions");
+      const ppBtn = el("button", "ext-pop-mini-btn", m.playing_audio ? "Jeda" : "Putar");
+      ppBtn.type = "button";
+      ppBtn.addEventListener("click", () => send({ type: "toggle_media_playback", id: m.id }));
+      const muteBtn = el("button", "ext-pop-mini-btn", m.muted ? "Suara" : "Bisu");
+      muteBtn.type = "button";
+      muteBtn.addEventListener("click", () => send({ type: "toggle_mute_tab", id: m.id }));
+      const goBtn = el("button", "ext-pop-mini-btn", "Buka");
+      goBtn.type = "button";
+      goBtn.addEventListener("click", () => {
+        send({ type: "switch_tab", id: m.id });
+        send({ type: "hide_popover" });
+      });
+      acts.append(ppBtn, muteBtn, goBtn);
+      top.append(main, acts);
+
+      const volRow = el("div", "media-vol-row");
+      const volLabel = el("span", "media-vol-label", "Vol");
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.className = "media-vol-slider";
+      slider.min = "0";
+      slider.max = "100";
+      const curVol = typeof m.volume === "number" ? Math.max(0, Math.min(100, m.volume)) : 100;
+      slider.value = String(curVol);
+      slider.setAttribute("aria-label", `Volume ${m.title || "tab"}`);
+      const volVal = el("span", "media-vol-val tabular", `${curVol}%`);
+
+      slider.addEventListener("pointerdown", () => {
+        isDraggingMediaVol = true;
+      });
+      const finishDrag = () => {
+        isDraggingMediaVol = false;
+      };
+      slider.addEventListener("pointerup", finishDrag);
+      slider.addEventListener("pointercancel", finishDrag);
+      slider.addEventListener("change", () => {
+        isDraggingMediaVol = false;
+        const v = Number(slider.value) || 0;
+        volVal.textContent = `${v}%`;
+        send({ type: "set_tab_volume", id: m.id, volume: v });
+      });
+      slider.addEventListener("input", () => {
+        const v = Number(slider.value) || 0;
+        volVal.textContent = `${v}%`;
+        const prev = mediaVolTimers.get(m.id);
+        if (prev) clearTimeout(prev);
+        mediaVolTimers.set(
+          m.id,
+          setTimeout(() => {
+            send({ type: "set_tab_volume", id: m.id, volume: v });
+            mediaVolTimers.delete(m.id);
+          }, 45)
+        );
+      });
+
+      volRow.append(volLabel, slider, volVal);
+      card.append(top, volRow);
+      list.appendChild(card);
+    }
+    frag.appendChild(list);
+    root.replaceChildren(frag);
+  };
+
+  let readingShowAll = false;
+
+  const renderReadingList = (data) => {
+    const frag = document.createDocumentFragment();
+    const header = el("div", "panel-header");
+    header.appendChild(el("h2", "panel-title", "Daftar Baca"));
+    if (data.active_page && !data.active_page.saved) {
+      const saveBtn = el("button", "perm-allow-btn", "+ Simpan");
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", () => {
+        send({
+          type: "add_reading_item",
+          title: data.active_page.title || data.active_page.url,
+          url: data.active_page.url,
+        });
+      });
+      header.appendChild(saveBtn);
+    }
+    frag.appendChild(header);
+
+    const filters = el("div", "rl-filters");
+    const fUnread = el("button", `ext-pop-mini-btn${!readingShowAll ? " is-active" : ""}`, "Belum dibaca");
+    fUnread.type = "button";
+    fUnread.addEventListener("click", () => {
+      readingShowAll = false;
+      renderReadingList(data);
+    });
+    const fAll = el("button", `ext-pop-mini-btn${readingShowAll ? " is-active" : ""}`, "Semua");
+    fAll.type = "button";
+    fAll.addEventListener("click", () => {
+      readingShowAll = true;
+      renderReadingList(data);
+    });
+    filters.append(fUnread, fAll);
+    frag.appendChild(filters);
+
+    const all = Array.isArray(data.items) ? data.items : [];
+    const items = readingShowAll ? all : all.filter((it) => !it.read);
+    const list = el("div", "rl-list");
+    if (items.length === 0) {
+      list.appendChild(
+        el(
+          "div",
+          "empty-note",
+          readingShowAll
+            ? "Belum ada artikel tersimpan. Buka halaman web lalu klik + Simpan."
+            : "Tidak ada artikel yang belum dibaca."
+        )
+      );
+    } else {
+      for (const it of items) {
+        const row = el("div", `rl-item${it.read ? " is-read" : ""}`);
+        const main = el("div", "row-main");
+        const titleBtn = el("button", "row-item");
+        titleBtn.type = "button";
+        const inner = el("div", "row-main");
+        inner.appendChild(el("div", "row-title", it.title || it.url));
+        let host = it.url;
+        try { host = new URL(it.url).hostname; } catch {}
+        inner.appendChild(el("div", "row-meta", host));
+        titleBtn.appendChild(inner);
+        titleBtn.addEventListener("click", () => {
+          send({ type: "navigate", input: it.url, new_tab: true });
+          send({ type: "hide_popover" });
+        });
+        main.appendChild(titleBtn);
+
+        const doneBtn = el("button", "ext-pop-mini-btn", it.read ? "Batal" : "Selesai");
+        doneBtn.type = "button";
+        doneBtn.addEventListener("click", () => send({ type: "toggle_reading_read", id: it.id }));
+        const delBtn = el("button", "ext-pop-mini-btn danger", "Hapus");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", () => send({ type: "remove_reading_item", id: it.id }));
+        row.append(main, doneBtn, delBtn);
+        list.appendChild(row);
+      }
+    }
+    frag.appendChild(list);
+    root.replaceChildren(frag);
+  };
+
+  let notesSaveTimer = null;
+
+  const renderNotes = (data) => {
+    const frag = document.createDocumentFragment();
+    const header = el("div", "panel-header");
+    header.appendChild(el("h2", "panel-title", "Catatan Cepat"));
+    const copyBtn = el("button", "secondary-btn", "Salin");
+    copyBtn.type = "button";
+    header.appendChild(copyBtn);
+    frag.appendChild(header);
+
+    const ta = document.createElement("textarea");
+    ta.className = "notes-textarea";
+    ta.placeholder = "Tulis catatan cepat... otomatis tersimpan lokal per profil.";
+    ta.value = data.text || "";
+
+    const footer = el("div", "notes-footer");
+    const statusEl = el("span", "", "Tersimpan otomatis");
+    const countEl = el("span", "tabular", `${ta.value.length} karakter`);
+    footer.append(statusEl, countEl);
+
+    ta.addEventListener("input", () => {
+      countEl.textContent = `${ta.value.length} karakter`;
+      statusEl.textContent = "Menyimpan...";
+      if (notesSaveTimer) clearTimeout(notesSaveTimer);
+      notesSaveTimer = setTimeout(() => {
+        send({ type: "save_notes", text: ta.value });
+        statusEl.textContent = "Tersimpan otomatis";
+      }, 300);
+    });
+    copyBtn.addEventListener("click", () => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(ta.value).then(() => {
+          statusEl.textContent = "Disalin ke clipboard";
+        }).catch(() => {});
+      }
+    });
+
+    frag.append(ta, footer);
+    root.replaceChildren(frag);
+    setTimeout(() => ta.focus(), 20);
+  };
+
   window.__aegisPopover = (payload) => {
     if (!payload) return;
     document.documentElement.dataset.theme = payload.theme_resolved || "light";
@@ -1022,6 +1356,9 @@
     root.classList.toggle("is-find", isFind);
     root.classList.toggle("is-palette", payload.kind === "palette");
     root.classList.toggle("is-permission", payload.kind === "permission");
+    root.classList.toggle("is-tabsearch", payload.kind === "tab_search");
+    root.classList.toggle("is-readinglist", payload.kind === "reading_list");
+    root.classList.toggle("is-notes", payload.kind === "notes");
     if (!isFind) {
       findInputRef = null;
       findCountRef = null;
@@ -1038,6 +1375,10 @@
     else if (payload.kind === "palette") renderPalette(payload);
     else if (payload.kind === "permission") renderPermission(payload);
     else if (payload.kind === "profiles") renderProfiles(payload);
+    else if (payload.kind === "tab_search") renderTabSearch(payload);
+    else if (payload.kind === "media") renderMedia(payload);
+    else if (payload.kind === "reading_list") renderReadingList(payload);
+    else if (payload.kind === "notes") renderNotes(payload);
   };
 
   document.addEventListener("keydown", (ev) => {

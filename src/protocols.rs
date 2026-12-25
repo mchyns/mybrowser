@@ -63,6 +63,24 @@ pub fn handle_ui_request(uri: &str) -> Response<std::borrow::Cow<'static, [u8]>>
             UI_CSP,
             include_bytes!("../assets/ui/sidebar.js"),
         ),
+        Some("vtabs") | Some("vtabs.html") => response(
+            200,
+            "text/html; charset=utf-8",
+            UI_CSP,
+            include_bytes!("../assets/ui/vtabs.html"),
+        ),
+        Some("vtabs.css") => response(
+            200,
+            "text/css; charset=utf-8",
+            UI_CSP,
+            include_bytes!("../assets/ui/vtabs.css"),
+        ),
+        Some("vtabs.js") => response(
+            200,
+            "application/javascript; charset=utf-8",
+            UI_CSP,
+            include_bytes!("../assets/ui/vtabs.js"),
+        ),
         Some("tokens.css") => response(
             200,
             "text/css; charset=utf-8",

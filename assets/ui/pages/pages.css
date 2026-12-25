@@ -1830,3 +1830,24 @@ body {
     flex-direction: column;
   }
 }
+
+.update-progress {
+  width: 100%;
+  height: 6px;
+  margin-bottom: 10px;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--bg-input);
+}
+
+.update-progress::-webkit-progress-bar {
+  background: var(--bg-input);
+  border-radius: 999px;
+}
+
+.update-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 999px;
+}

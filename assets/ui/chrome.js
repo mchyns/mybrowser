@@ -10,6 +10,9 @@
   const tabsContainer = document.getElementById("tabs-container");
   const bookmarksBar = document.getElementById("bookmarks-bar");
   const btnNewTab = document.getElementById("btn-new-tab");
+  const btnTabSearch = document.getElementById("btn-tab-search");
+  const btnVtabsToggle = document.getElementById("btn-vtabs-toggle");
+  const btnMedia = document.getElementById("btn-media");
   const btnBack = document.getElementById("btn-back");
   const btnForward = document.getElementById("btn-forward");
   const btnReload = document.getElementById("btn-reload");
@@ -39,8 +42,10 @@
   const loadBar = document.getElementById("load-bar");
 
   let activeState = null;
+  let lastActiveTabId = null;
   let activePopover = "none";
   let isOmniboxEditing = false;
+  let suppressOmniboxPopoverOnce = false;
   let activeWebstoreExtId = null;
   let otherWindowOpen = false;
   let hoverCardTimer = null;
@@ -556,7 +561,17 @@
   window.__aegisSync = (snapshot) => {
     if (!snapshot) return;
     document.documentElement.dataset.theme = snapshot.theme_resolved || "light";
+    document.body.classList.toggle("vertical-tabs", Boolean(snapshot.vertical_tabs));
     activePopover = snapshot.popover || "none";
+    if (btnVtabsToggle) {
+      btnVtabsToggle.setAttribute("aria-pressed", String(Boolean(snapshot.vertical_tabs)));
+    }
+    if (btnMedia) {
+      const mCount = snapshot.media_active_count || 0;
+      btnMedia.classList.toggle("hidden", mCount === 0);
+      btnMedia.classList.toggle("is-playing", Boolean(snapshot.media_playing));
+      btnMedia.setAttribute("aria-expanded", String(activePopover === "media"));
+    }
 
     btnShields.setAttribute("aria-expanded", String(activePopover === "shields"));
     if (btnExtensions) {
@@ -620,7 +635,12 @@
     btnReload.setAttribute("aria-label", active.loading ? "Hentikan" : "Muat ulang");
     loadBar.classList.toggle("loading", active.loading);
 
-    if (!isOmniboxEditing) {
+    const tabSwitched = active.id !== lastActiveTabId;
+    if (tabSwitched) {
+      lastActiveTabId = active.id;
+      isOmniboxEditing = false;
+    }
+    if (!isOmniboxEditing || tabSwitched) {
       const nextVal = active.display_url === "mybrowser://newtab" ? "" : active.display_url;
       omniboxInput.value = nextVal;
     }
@@ -667,12 +687,33 @@
     shieldsCount.textContent = String(count || 0);
   };
 
-  window.__aegisFocusOmnibox = () => {
+  window.__aegisFocusOmnibox = (quiet = false, clearInput = false) => {
+    suppressOmniboxPopoverOnce = Boolean(quiet);
+    if (clearInput) {
+      isOmniboxEditing = false;
+      omniboxInput.value = "";
+    }
     omniboxInput.focus();
-    omniboxInput.select();
+    if (!clearInput && !quiet) {
+      omniboxInput.select();
+    }
+    if (quiet) {
+      setTimeout(() => {
+        suppressOmniboxPopoverOnce = false;
+      }, 60);
+    }
   };
 
   btnNewTab.addEventListener("click", () => send({ type: "new_tab" }));
+  if (btnTabSearch) {
+    btnTabSearch.addEventListener("click", () => togglePopover("tabsearch", btnTabSearch));
+  }
+  if (btnVtabsToggle) {
+    btnVtabsToggle.addEventListener("click", () => send({ type: "toggle_vertical_tabs" }));
+  }
+  if (btnMedia) {
+    btnMedia.addEventListener("click", () => togglePopover("media", btnMedia));
+  }
   btnBack.addEventListener("click", () => send({ type: "back" }));
   btnForward.addEventListener("click", () => send({ type: "forward" }));
   btnReload.addEventListener("click", () => {
@@ -727,6 +768,8 @@
       if (
         target instanceof Node &&
         (btnShields.contains(target) ||
+          (btnTabSearch && btnTabSearch.contains(target)) ||
+          (btnMedia && btnMedia.contains(target)) ||
           (btnExtensions && btnExtensions.contains(target)) ||
           (pinnedExtensions && pinnedExtensions.contains(target)) ||
           btnDownloads.contains(target) ||
@@ -753,6 +796,10 @@
   omniboxInput.addEventListener("focus", () => {
     isOmniboxEditing = true;
     omniboxInput.select();
+    if (suppressOmniboxPopoverOnce) {
+      suppressOmniboxPopoverOnce = false;
+      return;
+    }
     const rect = omniboxForm.getBoundingClientRect();
     send({
       type: "show_popover",
@@ -821,7 +868,10 @@
         send({ type: "translate_page" });
       }
     } else if (ev.ctrlKey && !ev.altKey) {
-      if (ev.shiftKey && key === "t") {
+      if (ev.shiftKey && key === "a") {
+        ev.preventDefault();
+        send({ type: "show_popover", kind: "tabsearch" });
+      } else if (ev.shiftKey && key === "t") {
         ev.preventDefault();
         send({ type: "reopen_closed_tab" });
       } else if (ev.shiftKey && key === "n") {

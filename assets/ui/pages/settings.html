@@ -72,6 +72,14 @@
 
           <div class="setting-row">
             <div>
+              <label for="opt-vertical-tabs" class="setting-label">Tab vertikal (panel kiri)</label>
+              <div class="muted">Memindahkan daftar tab ke samping kiri yang bisa diciutkan jadi ikon saja.</div>
+            </div>
+            <input id="opt-vertical-tabs" class="checkbox-input" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
               <label for="opt-ask-dl" class="setting-label">Tanyakan lokasi simpan sebelum mengunduh</label>
               <div class="muted">Membuka dialog Simpan Sebagai agar Anda bisa memilih folder tujuan setiap kali mengunduh.</div>
             </div>
@@ -136,10 +144,11 @@
             </div>
             <div class="record-actions">
               <button id="btn-check-updates" class="secondary-btn" type="button">Cek sekarang</button>
-              <button id="btn-download-update" class="primary-btn hidden" type="button">Unduh pembaruan</button>
+              <button id="btn-download-update" class="primary-btn hidden" type="button">Perbarui otomatis</button>
               <input id="opt-check-updates" class="checkbox-input" type="checkbox" />
             </div>
           </div>
+          <progress id="update-progress-bar" class="update-progress hidden" max="100" value="0"></progress>
 
           <div class="setting-stack">
             <span class="setting-label">Hapus data browsing</span>
@@ -263,6 +272,28 @@
           </form>
           <p id="profile-status-text" class="muted" role="status" aria-live="polite"></p>
           <div id="profiles-list" class="record-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Zoom Tersimpan per Website</h2>
+          <p class="muted">Tingkat zoom otomatis disimpan setiap kali Anda menekan Ctrl++, Ctrl+-, atau Ctrl+0 di situs web.</p>
+          <div id="site-zoom-list" class="record-list">
+            <div class="state-box">Semua situs saat ini memakai zoom default (100%).</div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="setting-row">
+            <div>
+              <h2>Cookie &amp; Penyimpanan per Situs</h2>
+              <p class="muted">Jumlah cookie asli dari WebView2 per domain. Hapus cookie satu situs tanpa mereset situs lainnya.</p>
+            </div>
+            <button id="btn-load-site-data" class="secondary-btn" type="button">Muat daftar</button>
+          </div>
+          <p id="site-data-feedback" class="muted" role="status" aria-live="polite"></p>
+          <div id="site-cookies-list" class="record-list">
+            <div class="state-box">Klik "Muat daftar" untuk melihat cookie per domain.</div>
+          </div>
         </section>
 
         <section class="settings-section">

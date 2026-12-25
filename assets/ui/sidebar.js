@@ -9,6 +9,8 @@
 
   const sitesContainer = document.getElementById("sidebar-sites");
   const addBtn = document.getElementById("btn-sidebar-add");
+  const readingBtn = document.getElementById("btn-sidebar-reading");
+  const notesBtn = document.getElementById("btn-sidebar-notes");
 
   let lastSitesSig = "";
 
@@ -17,6 +19,19 @@
       send({ type: "open_internal", page: btn.dataset.openPage, new_tab: true });
     });
   });
+
+  if (readingBtn) {
+    readingBtn.addEventListener("click", () => {
+      const rect = readingBtn.getBoundingClientRect();
+      send({ type: "show_sidebar_panel", kind: "readinglist", anchor_y: rect.top });
+    });
+  }
+  if (notesBtn) {
+    notesBtn.addEventListener("click", () => {
+      const rect = notesBtn.getBoundingClientRect();
+      send({ type: "show_sidebar_panel", kind: "notes", anchor_y: rect.top });
+    });
+  }
 
   if (addBtn) {
     addBtn.addEventListener("click", () => {

@@ -18,6 +18,19 @@ body {
   display: none !important;
 }
 
+body.vertical-tabs .tab-strip {
+  display: none;
+}
+
+#btn-vtabs-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.media-btn.is-playing {
+  color: var(--accent);
+}
+
 /* Tab strip */
 .tab-strip {
   display: flex;

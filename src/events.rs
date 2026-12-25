@@ -185,6 +185,18 @@ pub enum PopoverKind {
     Palette,
     Permission,
     Profiles,
+    TabSearch,
+    Media,
+    ReadingList,
+    Notes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SiteCookieSummary {
+    pub domain: String,
+    pub cookie_count: usize,
+    pub has_permission: bool,
+    pub zoom_percent: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -387,6 +399,14 @@ pub struct BrowserSnapshot {
     pub other_window_open: bool,
     #[serde(default)]
     pub active_profile: Option<ProfileMeta>,
+    #[serde(default)]
+    pub vertical_tabs: bool,
+    #[serde(default)]
+    pub vertical_tabs_collapsed: bool,
+    #[serde(default)]
+    pub media_active_count: usize,
+    #[serde(default)]
+    pub media_playing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,6 +505,41 @@ pub enum UiCommand {
     PickCustomWallpaper,
     ResetCustomWallpaper,
     CheckForUpdates,
+    InstallUpdate,
+    ToggleVerticalTabs,
+    ToggleVerticalTabsCollapse,
+    VtabsReady,
+    ToggleMediaPlayback {
+        id: u64,
+    },
+    SetTabVolume {
+        id: u64,
+        volume: u8,
+    },
+    ResetSiteZoom {
+        host: String,
+    },
+    ShowSidebarPanel {
+        kind: PopoverKind,
+        anchor_y: f64,
+    },
+    AddReadingItem {
+        title: String,
+        url: String,
+    },
+    ToggleReadingRead {
+        id: u64,
+    },
+    RemoveReadingItem {
+        id: u64,
+    },
+    SaveNotes {
+        text: String,
+    },
+    LoadSiteData,
+    DeleteSiteCookies {
+        domain: String,
+    },
     OpenFind,
     FindUpdate {
         query: String,
@@ -498,6 +553,8 @@ pub enum UiCommand {
         id: u64,
         anchor_x: f64,
         anchor_width: f64,
+        #[serde(default)]
+        anchor_y: Option<f64>,
     },
     TogglePinTab {
         id: u64,
@@ -613,6 +670,10 @@ pub enum UiCommand {
         show_ntp_stats: Option<bool>,
         #[serde(default)]
         ask_download_location: Option<bool>,
+        #[serde(default)]
+        vertical_tabs: Option<bool>,
+        #[serde(default)]
+        vertical_tabs_collapsed: Option<bool>,
     },
     RefreshFilterLists,
     ShowPopover {
@@ -629,6 +690,8 @@ pub enum UiCommand {
         id: u64,
         anchor_x: f64,
         anchor_width: f64,
+        #[serde(default)]
+        anchor_y: Option<f64>,
     },
     UnhoverTab {
         id: u64,
@@ -740,6 +803,7 @@ pub enum ShortcutAction {
     PrevTab,
     SwitchTabIndex(usize),
     FocusOmnibox,
+    TabSearch,
     Find,
     CommandPalette,
     ReaderMode,
@@ -764,6 +828,7 @@ pub enum ShortcutAction {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     UiCommandFromChrome(String),
+    UiCommandFromVtabs(String),
     UiCommandFromDetachedChrome {
         win_hwnd: isize,
         raw: String,
@@ -860,6 +925,17 @@ pub enum AppEvent {
     },
     CheckSleepingTabs,
     UpdateCheckResult(Option<UpdateInfo>),
+    UpdateDownloadProgress {
+        pct: u32,
+        text: String,
+    },
+    UpdateDownloadFailed(String),
+    UpdateReadyToInstall(PathBuf),
+    SiteCookiesLoaded(Vec<(String, usize)>),
+    SiteCookiesDeleted {
+        domain: String,
+        deleted: usize,
+    },
     ClearBrowsingDataDone(String),
     FilterListsUpdated {
         status: String,

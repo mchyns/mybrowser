@@ -47,7 +47,8 @@ use webview2_com::{
     DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
     ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FindStartCompletedHandler, GetFaviconCompletedHandler, GetProcessExtendedInfosCompletedHandler,
+    FindStartCompletedHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
+    GetProcessExtendedInfosCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
     IsMutedChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     PermissionRequestedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
@@ -787,26 +788,61 @@ pub fn attach_tab_hooks(
 
                 ops_map.borrow_mut().insert(dl_id, op.clone());
 
+                let dl_finished = Arc::new(AtomicBool::new(false));
+
                 let proxy_prog = proxy_dl.clone();
+                let ops_prog_cleanup = ops_map.clone();
+                let finished_prog = dl_finished.clone();
+                let url_prog_done = url.clone();
+                let dest_prog_done = dest.clone();
                 let last_emit = Rc::new(RefCell::new(std::time::Instant::now()));
                 let bytes_h = BytesReceivedChangedEventHandler::create(Box::new(move |op_opt, _| {
                     let Some(cur) = op_opt else {
                         return Ok(());
                     };
+                    if finished_prog.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                    let mut got = 0i64;
+                    let mut tot = 0i64;
+                    let mut can_res = false.into();
+                    unsafe {
+                        let _ = cur.State(&mut state);
+                        let _ = cur.BytesReceived(&mut got);
+                        let _ = cur.TotalBytesToReceive(&mut tot);
+                        let _ = cur.CanResume(&mut can_res);
+                    }
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        if !finished_prog.swap(true, Ordering::AcqRel) {
+                            ops_prog_cleanup.borrow_mut().remove(&dl_id);
+                            let _ = proxy_prog.send_event(AppEvent::DownloadCompleted {
+                                id: dl_id,
+                                url: url_prog_done.clone(),
+                                path: Some(dest_prog_done.clone()),
+                                success: true,
+                                canceled: false,
+                            });
+                        }
+                        return Ok(());
+                    }
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !can_res.as_bool() {
+                        if !finished_prog.swap(true, Ordering::AcqRel) {
+                            ops_prog_cleanup.borrow_mut().remove(&dl_id);
+                            let _ = proxy_prog.send_event(AppEvent::DownloadCompleted {
+                                id: dl_id,
+                                url: url_prog_done.clone(),
+                                path: Some(dest_prog_done.clone()),
+                                success: false,
+                                canceled: true,
+                            });
+                        }
+                        return Ok(());
+                    }
                     if last_emit.borrow().elapsed() < std::time::Duration::from_millis(120) {
                         return Ok(());
                     }
                     *last_emit.borrow_mut() = std::time::Instant::now();
-                    let mut got = 0i64;
-                    let mut tot = 0i64;
-                    let mut can_res = false.into();
-                    let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
-                    unsafe {
-                        let _ = cur.BytesReceived(&mut got);
-                        let _ = cur.TotalBytesToReceive(&mut tot);
-                        let _ = cur.CanResume(&mut can_res);
-                        let _ = cur.State(&mut state);
-                    }
                     let paused = state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && can_res.as_bool();
                     let _ = proxy_prog.send_event(AppEvent::DownloadProgress {
                         id: dl_id,
@@ -820,6 +856,7 @@ pub fn attach_tab_hooks(
 
                 let proxy_state = proxy_dl.clone();
                 let ops_cleanup = ops_map.clone();
+                let finished_state = dl_finished.clone();
                 let url_done = url;
                 let dest_done = dest;
                 let state_h = StateChangedEventHandler::create(Box::new(move |op_opt, _| {
@@ -837,24 +874,28 @@ pub fn attach_tab_hooks(
                         let _ = cur.CanResume(&mut can_res);
                     }
                     if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                        ops_cleanup.borrow_mut().remove(&dl_id);
-                        let _ = proxy_state.send_event(AppEvent::DownloadCompleted {
-                            id: dl_id,
-                            url: url_done.clone(),
-                            path: Some(dest_done.clone()),
-                            success: true,
-                            canceled: false,
-                        });
+                        if !finished_state.swap(true, Ordering::AcqRel) {
+                            ops_cleanup.borrow_mut().remove(&dl_id);
+                            let _ = proxy_state.send_event(AppEvent::DownloadCompleted {
+                                id: dl_id,
+                                url: url_done.clone(),
+                                path: Some(dest_done.clone()),
+                                success: true,
+                                canceled: false,
+                            });
+                        }
                     } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
                         if can_res.as_bool() {
-                            let _ = proxy_state.send_event(AppEvent::DownloadProgress {
-                                id: dl_id,
-                                bytes_received: got.max(0) as u64,
-                                total_bytes: tot.max(0) as u64,
-                                paused: true,
-                                can_resume: true,
-                            });
-                        } else {
+                            if !finished_state.load(Ordering::Acquire) {
+                                let _ = proxy_state.send_event(AppEvent::DownloadProgress {
+                                    id: dl_id,
+                                    bytes_received: got.max(0) as u64,
+                                    total_bytes: tot.max(0) as u64,
+                                    paused: true,
+                                    can_resume: true,
+                                });
+                            }
+                        } else if !finished_state.swap(true, Ordering::AcqRel) {
                             ops_cleanup.borrow_mut().remove(&dl_id);
                             let _ = proxy_state.send_event(AppEvent::DownloadCompleted {
                                 id: dl_id,
@@ -864,7 +905,7 @@ pub fn attach_tab_hooks(
                                 canceled: true,
                             });
                         }
-                    } else {
+                    } else if !finished_state.load(Ordering::Acquire) {
                         let _ = proxy_state.send_event(AppEvent::DownloadProgress {
                             id: dl_id,
                             bytes_received: got.max(0) as u64,
@@ -1232,6 +1273,172 @@ pub fn clear_browsing_data(
     }
 }
 
+pub fn set_tab_volume(webview: &WebView, percent: u8) {
+    let clamped = percent.min(100);
+    let vol = (clamped as f64) / 100.0;
+    let script = format!(
+        r#"(() => {{
+          const v = {vol:.4};
+          const applyToDoc = (doc) => {{
+            try {{
+              doc.querySelectorAll('video, audio').forEach((m) => {{
+                if (Math.abs(m.volume - v) > 0.005) m.volume = v;
+                if (!m.__mbVolBound) {{
+                  m.__mbVolBound = true;
+                  m.addEventListener('volumechange', () => {{
+                    const want = window.__mbTabVolume;
+                    if (typeof want === 'number' && !m.__mbVolApplying && Math.abs(m.volume - want) > 0.01) {{
+                      m.__mbVolApplying = true;
+                      try {{ m.volume = want; }} finally {{ m.__mbVolApplying = false; }}
+                    }}
+                  }});
+                }}
+              }});
+              doc.querySelectorAll('iframe').forEach((f) => {{
+                try {{ if (f.contentDocument) applyToDoc(f.contentDocument); }} catch {{}}
+              }});
+            }} catch {{}}
+          }};
+          window.__mbTabVolume = v;
+          if (!window.__mbVolHooked) {{
+            window.__mbVolHooked = true;
+            try {{
+              const origPlay = HTMLMediaElement.prototype.play;
+              HTMLMediaElement.prototype.play = function(...args) {{
+                const want = window.__mbTabVolume;
+                if (typeof want === 'number' && Math.abs(this.volume - want) > 0.005) {{
+                  this.volume = want;
+                }}
+                return origPlay.apply(this, args);
+              }};
+            }} catch {{}}
+            try {{
+              const obs = new MutationObserver(() => applyToDoc(document));
+              obs.observe(document.documentElement || document, {{ childList: true, subtree: true }});
+            }} catch {{}}
+          }}
+          applyToDoc(document);
+        }})();"#
+    );
+    let _ = webview.evaluate_script(&script);
+}
+
+pub fn toggle_media_playback(webview: &WebView) {
+    let script = r#"(() => {
+      const list = Array.from(document.querySelectorAll('video, audio'));
+      if (!list.length) return;
+      const playing = list.filter(m => !m.paused && !m.ended);
+      if (playing.length) {
+        playing.forEach(m => { try { m.pause(); } catch {} });
+      } else {
+        const target = list.sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
+        if (target) { try { target.play(); } catch {} }
+      }
+    })();"#;
+    let _ = webview.evaluate_script(script);
+}
+
+pub fn query_site_cookies(webview: &WebView, proxy: EventLoopProxy<AppEvent>) {
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        let _ = proxy.send_event(AppEvent::SiteCookiesLoaded(Vec::new()));
+        return;
+    };
+    let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+        let _ = proxy.send_event(AppEvent::SiteCookiesLoaded(Vec::new()));
+        return;
+    };
+    let Ok(mgr) = (unsafe { core2.CookieManager() }) else {
+        let _ = proxy.send_event(AppEvent::SiteCookiesLoaded(Vec::new()));
+        return;
+    };
+    let handler = GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        if hr.is_ok() {
+            if let Some(cookies) = list {
+                let mut len = 0u32;
+                let _ = unsafe { cookies.Count(&mut len) };
+                for i in 0..len {
+                    if let Ok(cookie) = unsafe { cookies.GetValueAtIndex(i) } {
+                        let mut raw_dom = windows::core::PWSTR::null();
+                        if unsafe { cookie.Domain(&mut raw_dom) }.is_ok() && !raw_dom.is_null() {
+                            let dom = take_pwstr(raw_dom)
+                                .trim()
+                                .trim_start_matches('.')
+                                .to_ascii_lowercase();
+                            if !dom.is_empty() {
+                                *counts.entry(dom).or_insert(0) += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let _ = proxy.send_event(AppEvent::SiteCookiesLoaded(out));
+        Ok(())
+    }));
+    unsafe {
+        let _ = mgr.GetCookies(PCWSTR::null(), &handler);
+    }
+}
+
+pub fn delete_site_cookies(webview: &WebView, domain: String, proxy: EventLoopProxy<AppEvent>) {
+    let target = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if target.is_empty() {
+        return;
+    }
+    let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+        let _ = proxy.send_event(AppEvent::SiteCookiesDeleted {
+            domain: target,
+            deleted: 0,
+        });
+        return;
+    };
+    let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+        return;
+    };
+    let Ok(mgr) = (unsafe { core2.CookieManager() }) else {
+        return;
+    };
+    let mgr_cb = mgr.clone();
+    let target_cb = target.clone();
+    let handler = GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
+        let mut deleted = 0usize;
+        if hr.is_ok() {
+            if let Some(cookies) = list {
+                let mut len = 0u32;
+                let _ = unsafe { cookies.Count(&mut len) };
+                let suffix = format!(".{target_cb}");
+                for i in 0..len {
+                    if let Ok(cookie) = unsafe { cookies.GetValueAtIndex(i) } {
+                        let mut raw_dom = windows::core::PWSTR::null();
+                        if unsafe { cookie.Domain(&mut raw_dom) }.is_ok() && !raw_dom.is_null() {
+                            let dom = take_pwstr(raw_dom)
+                                .trim()
+                                .trim_start_matches('.')
+                                .to_ascii_lowercase();
+                            if dom == target_cb || dom.ends_with(&suffix) {
+                                if unsafe { mgr_cb.DeleteCookie(&cookie) }.is_ok() {
+                                    deleted += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = proxy.send_event(AppEvent::SiteCookiesDeleted {
+            domain: target_cb.clone(),
+            deleted,
+        });
+        Ok(())
+    }));
+    unsafe {
+        let _ = mgr.GetCookies(PCWSTR::null(), &handler);
+    }
+}
+
 pub fn pick_wallpaper_file(owner_hwnd: isize) -> Option<PathBuf> {
     unsafe {
         let dialog: IFileOpenDialog =
@@ -1506,6 +1713,16 @@ pub fn is_window_or_child_active(hwnd: isize) -> bool {
         }
         let focused = GetFocus();
         focused == h || (!focused.0.is_null() && IsChild(h, focused).as_bool())
+    }
+}
+
+/// Returns true when Win32 keyboard focus is sitting on the bare top-level shell window
+/// (or nowhere) instead of inside a child WebView2 control.
+pub fn is_bare_window_focused(hwnd: isize) -> bool {
+    let h = HWND(hwnd as *mut _);
+    unsafe {
+        let focused = GetFocus();
+        focused.0.is_null() || focused == h
     }
 }
 
@@ -2420,6 +2637,23 @@ pub fn pick_extension_folder(owner_hwnd: isize) -> Option<PathBuf> {
     }
 }
 
+fn is_builtin_edge_extension(id: &str, name: &str) -> bool {
+    let id_l = id.trim().to_ascii_lowercase();
+    let name_l = name.trim().to_ascii_lowercase();
+    matches!(
+        id_l.as_str(),
+        "mhjfbmdgcfjbbpaeojofohoefgiehjai"
+            | "nkeimhogjdpnpccoofpliimaahmaaome"
+            | "ahfgeienlihckogmohjhadlkjgocpleb"
+    ) || matches!(
+        name_l.as_str(),
+        "microsoft clipboard extension"
+            | "microsoft edge pdf viewer"
+            | "edge pdf viewer"
+            | "chromium pdf viewer"
+    )
+}
+
 pub fn list_extensions(profile: &ICoreWebView2Profile7, proxy: EventLoopProxy<AppEvent>) {
     let handler =
         ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list_opt| {
@@ -2446,7 +2680,7 @@ pub fn list_extensions(profile: &ICoreWebView2Profile7, proxy: EventLoopProxy<Ap
                                 unsafe {
                                     let _ = ext.IsEnabled(&mut enabled);
                                 }
-                                if !id.is_empty() {
+                                if !id.is_empty() && !is_builtin_edge_extension(&id, &name) {
                                     items.push(ExtensionInfo {
                                         id,
                                         name,
@@ -2811,6 +3045,7 @@ fn map_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutA
     if ctrl && !alt {
         if shift {
             return match vk {
+                0x41 => Some(ShortcutAction::TabSearch),          // Ctrl+Shift+A
                 0x54 => Some(ShortcutAction::ReopenClosedTab),    // Ctrl+Shift+T
                 0x4E => Some(ShortcutAction::NewPrivateTab),      // Ctrl+Shift+N
                 0x42 => Some(ShortcutAction::ToggleBookmarksBar), // Ctrl+Shift+B

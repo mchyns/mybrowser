@@ -51,6 +51,7 @@ pub struct Tab {
     pub blocked_count: u64,
     pub recent_blocked: VecDeque<String>,
     pub zoom_factor: f64,
+    pub volume: f32,
     pub webview: WebView,
 }
 
@@ -473,6 +474,10 @@ impl TabManager {
         self.closed_tabs.pop()
     }
 
+    pub fn closed_tabs_recent(&self, limit: usize) -> Vec<ClosedTabEntry> {
+        self.closed_tabs.iter().rev().take(limit).cloned().collect()
+    }
+
     pub fn create_tab(&mut self, params: TabCreateParams<'_>) -> Result<(u64, bool), String> {
         let id = self.next_id;
         self.next_id += 1;
@@ -564,6 +569,7 @@ impl TabManager {
             blocked_count: 0,
             recent_blocked: VecDeque::new(),
             zoom_factor: 1.0,
+            volume: 1.0,
             webview,
         };
 
@@ -839,6 +845,7 @@ impl TabManager {
             blocked_count: 0,
             recent_blocked: VecDeque::new(),
             zoom_factor: 1.0,
+            volume: 1.0,
             webview: wv,
         });
         Ok(id)
@@ -846,10 +853,20 @@ impl TabManager {
 }
 
 pub fn content_bounds(width: f64, height: f64, chrome_height: f64, sidebar_width: f64) -> Rect {
+    content_bounds_with_left(width, height, chrome_height, 0.0, sidebar_width)
+}
+
+pub fn content_bounds_with_left(
+    width: f64,
+    height: f64,
+    chrome_height: f64,
+    left_width: f64,
+    right_width: f64,
+) -> Rect {
     Rect {
-        position: LogicalPosition::new(0.0, chrome_height).into(),
+        position: LogicalPosition::new(left_width, chrome_height).into(),
         size: LogicalSize::new(
-            (width - sidebar_width).max(1.0),
+            (width - left_width - right_width).max(1.0),
             (height - chrome_height).max(1.0),
         )
         .into(),

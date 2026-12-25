@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MyBrowser Vertical Tabs</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="vtabs.css" />
+  </head>
+  <body>
+    <aside class="vtabs-root" aria-label="Daftar tab vertikal">
+      <div class="vtabs-header">
+        <span class="vtabs-heading">Tab</span>
+        <div class="vtabs-head-actions">
+          <button
+            id="btn-vtabs-search"
+            type="button"
+            class="vt-icon-btn"
+            title="Cari tab (Ctrl+Shift+A)"
+            aria-label="Cari tab"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.2 10.2l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button
+            id="btn-vtabs-collapse"
+            type="button"
+            class="vt-icon-btn"
+            title="Ciutkan / bentangkan tab samping"
+            aria-label="Ciutkan tab samping"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <button id="btn-vtabs-new" type="button" class="vt-new-btn" title="Tab baru (Ctrl+T)" aria-label="Tab baru">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+        <span class="vt-new-label">Tab Baru</span>
+      </button>
+
+      <div id="vtabs-list" class="vtabs-list" role="tablist" aria-orientation="vertical"></div>
+
+      <div class="vtabs-footer">
+        <button id="btn-vtabs-horizontal" type="button" class="vt-footer-btn" title="Kembali ke tab atas">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35" />
+            <path d="M2 6h12" stroke="currentColor" stroke-width="1.35" />
+          </svg>
+          <span class="vt-footer-label">Tab Horizontal</span>
+        </button>
+      </div>
+    </aside>
+
+    <script src="vtabs.js"></script>
+  </body>
+</html>

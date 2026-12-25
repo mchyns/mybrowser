@@ -484,6 +484,7 @@
     }
     setChecked("opt-restore", s.restore_session);
     setChecked("opt-bm-bar", s.show_bookmarks_bar !== false);
+    setChecked("opt-vertical-tabs", Boolean(s.vertical_tabs));
     setChecked("opt-ask-dl", s.ask_download_location !== false);
     setChecked("opt-ntp-stats", s.show_ntp_stats !== false);
     setChecked("opt-sleeping", s.sleeping_tabs_enabled !== false);
@@ -491,12 +492,23 @@
     setChecked("opt-check-updates", s.check_updates_on_start !== false);
     const updStatus = document.getElementById("update-status-text");
     const updBtn = document.getElementById("btn-download-update");
+    const updBar = document.getElementById("update-progress-bar");
     if (updStatus) {
       updStatus.textContent =
-        data.update_feedback || `Versi saat ini: v${data.app_version || "0.2.0"}`;
+        data.update_feedback || `Versi saat ini: v${data.app_version || "0.7.0"}`;
     }
     if (updBtn) {
+      const downloading = Boolean(data.update_downloading);
       updBtn.classList.toggle("hidden", !data.update_available);
+      updBtn.disabled = downloading;
+      updBtn.textContent = downloading
+        ? `Mengunduh ${data.update_progress_pct || 0}%...`
+        : "Perbarui otomatis";
+    }
+    if (updBar) {
+      const downloading = Boolean(data.update_downloading);
+      updBar.classList.toggle("hidden", !downloading);
+      updBar.value = data.update_progress_pct || 0;
     }
     const clearFb = document.getElementById("clear-data-status");
     if (clearFb && typeof data.clear_data_feedback === "string") {
@@ -624,6 +636,71 @@
           frag.appendChild(row);
         }
         permList.replaceChildren(frag);
+      }
+    }
+
+    const zoomList = document.getElementById("site-zoom-list");
+    if (zoomList) {
+      const zitems = Array.isArray(data.site_zoom_list) ? data.site_zoom_list.slice() : [];
+      zitems.sort((a, b) => (a.host || "").localeCompare(b.host || ""));
+      if (zitems.length === 0) {
+        zoomList.replaceChildren(
+          el("div", "state-box", "Semua situs saat ini memakai zoom default (100%).")
+        );
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const z of zitems) {
+          const row = el("div", "record-row");
+          const main = el("div", "record-main");
+          main.appendChild(el("div", "record-link", z.host));
+          main.appendChild(el("div", "record-meta", `Zoom ${z.zoom_percent}%`));
+          const acts = el("div", "record-actions");
+          const rst = el("button", "row-btn", "Reset 100%");
+          rst.type = "button";
+          rst.addEventListener("click", () => send({ type: "reset_site_zoom", host: z.host }));
+          acts.appendChild(rst);
+          row.append(main, acts);
+          frag.appendChild(row);
+        }
+        zoomList.replaceChildren(frag);
+      }
+    }
+
+    const sdFb = document.getElementById("site-data-feedback");
+    if (sdFb && typeof data.site_data_feedback === "string") {
+      sdFb.textContent = data.site_data_feedback;
+    }
+    const cookiesList = document.getElementById("site-cookies-list");
+    if (cookiesList) {
+      const citems = Array.isArray(data.site_cookies) ? data.site_cookies : [];
+      if (citems.length === 0) {
+        cookiesList.replaceChildren(
+          el("div", "state-box", 'Belum ada data cookie dimuat. Klik "Muat daftar" untuk memeriksa WebView2.')
+        );
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const c of citems) {
+          const row = el("div", "record-row");
+          const main = el("div", "record-main");
+          main.appendChild(el("div", "record-link", c.domain));
+          const tags = [];
+          tags.push(`${c.cookie_count || 0} cookie`);
+          if (c.has_permission) tags.push("izin tersimpan");
+          if (c.zoom_percent) tags.push(`zoom ${c.zoom_percent}%`);
+          main.appendChild(el("div", "record-meta", tags.join(" | ")));
+          const acts = el("div", "record-actions");
+          if ((c.cookie_count || 0) > 0) {
+            const delBtn = el("button", "row-btn", "Hapus cookie");
+            delBtn.type = "button";
+            delBtn.addEventListener("click", () =>
+              send({ type: "delete_site_cookies", domain: c.domain })
+            );
+            acts.appendChild(delBtn);
+          }
+          row.append(main, acts);
+          frag.appendChild(row);
+        }
+        cookiesList.replaceChildren(frag);
       }
     }
   };
@@ -1348,9 +1425,16 @@
     const dlUpd = document.getElementById("btn-download-update");
     if (dlUpd) {
       dlUpd.addEventListener("click", () => {
-        if (latestData && latestData.update_available && latestData.update_available.release_url) {
-          send({ type: "navigate", input: latestData.update_available.release_url, new_tab: true });
-        }
+        send({ type: "install_update" });
+      });
+    }
+    bindCheck("opt-vertical-tabs", "vertical_tabs");
+    const loadSiteBtn = document.getElementById("btn-load-site-data");
+    if (loadSiteBtn) {
+      loadSiteBtn.addEventListener("click", () => {
+        const fb = document.getElementById("site-data-feedback");
+        if (fb) fb.textContent = "Memuat daftar cookie dari WebView2...";
+        send({ type: "load_site_data" });
       });
     }
     const clearDataBtn = document.getElementById("btn-clear-data");

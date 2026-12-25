@@ -1,8 +1,8 @@
 # MyBrowser
 
-**[Download MyBrowser v0.6.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** · [Lihat semua Releases](https://github.com/mchyns/mybrowser/releases/latest)
+**[Download MyBrowser v0.7.0 untuk Windows (mybrowser-setup.exe)](https://github.com/mchyns/mybrowser/releases/latest/download/mybrowser-setup.exe)** · [Lihat semua Releases](https://github.com/mchyns/mybrowser/releases/latest)
 
-Installer GUI mandiri 1 file (~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi.
+Installer GUI mandiri 1 file (~6,8 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi.
 
 ## Cara Install (untuk Windows 10/11)
 
@@ -30,8 +30,10 @@ Installer GUI mandiri 1 file (~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lok
 - **Sidebar kanan global**: selalu aktif di semua situs dengan pintasan Bookmark, Riwayat, Unduhan, Ekstensi, Pengaturan, plus tombol **`+`** untuk menyematkan situs aktif ke sidebar.
 - **Tab hover card**: menampilkan judul, domain, dan penggunaan RAM asli proses renderer per tab (dengan guard kursor Win32 agar tidak muncul acak).
 - **Multi-profil & akun Google**: layar picker ala Chrome (`mybrowser://profiles`), buat profil instan (`Profile 1`, `Profile 2`, dst.), sinkronisasi otomatis nama dan avatar akun Google, serta bisa membuka beberapa profil berbeda bersamaan dalam jendela terpisah (sementara duplikat profil yang sama dicegah).
-- **Produktivitas tab**: drag reorder tab, tarik keluar menjadi jendela terpisah lalu gabungkan lagi tanpa reload, Tab Groups (6 warna, ringkas jadi ikon bila > 3 tab), Split View, Sleeping Tabs, indikator mute audio, Command Palette (`Ctrl+K`), Workspaces, dan tutup tab duplikat otomatis.
-- **Alat bawaan**: Reader Mode (`Alt+R`), Screenshot halaman (`Ctrl+Shift+S`), Picture-in-Picture, Print/Save PDF (`Ctrl+P`), Translate cepat (`Alt+T`), Find in Page (`Ctrl+F`), Password Vault terenkripsi DPAPI (`mybrowser://passwords`) + generator sandi, dialog Save As & notifikasi selesai unduhan, manajemen izin situs, dan impor/ekspor bookmark HTML.
+- **Produktivitas tab**: Vertical Tabs (panel kiri bisa diciutkan jadi ikon) & tab horizontal, Tab Search cepat (`Ctrl+Shift+A`), drag reorder tab, tarik keluar menjadi jendela terpisah lalu gabungkan lagi tanpa reload, Tab Groups (6 warna, ringkas jadi ikon bila > 3 tab), Split View, Sleeping Tabs, indikator mute audio, Command Palette (`Ctrl+K`), Workspaces, dan tutup tab duplikat otomatis.
+- **Kontrol Media & Volume per tab**: ikon nada otomatis muncul saat ada tab memutar audio/video dengan tombol Putar/Jeda, Bisu/Suara, dan slider volume individual `0%–100%` (mis. kecilkan suara YouTube sambil rapat di Google Meet).
+- **Sidebar kanan global**: Bookmark, Riwayat, Unduhan, Ekstensi, **Daftar Baca (Reading List)**, **Catatan Cepat** auto-save lokal per profil, plus tombol **`+`** untuk menyematkan situs aktif.
+- **Alat bawaan**: Reader Mode (`Alt+R`), Screenshot halaman (`Ctrl+Shift+S`), Picture-in-Picture, Print/Save PDF (`Ctrl+P`), Translate cepat (`Alt+T`), Find in Page (`Ctrl+F`), **Zoom tersimpan per website**, **Manajer Cookie per situs**, **Auto-Update 1-klik** (unduh + pasang + buka ulang otomatis sambil menjaga folder instalasi custom), Password Vault terenkripsi DPAPI (`mybrowser://passwords`) + generator sandi, dialog Save As & notifikasi selesai unduhan, manajemen izin situs, dan impor/ekspor bookmark HTML.
 - **DNS Aman (DNS-over-HTTPS)**: pilihan Default sistem, Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), Quad9 (`9.9.9.9`), OpenDNS, AdGuard DNS, atau URL DoH kustom HTTPS (`EBWebView\Local State`).
 - **Tema & pencarian**: default ikut sistem (Light/Dark) yang disinkronkan ke situs web lewat `SetPreferredColorScheme`; mesin pencari default **Google** dengan pilihan **Brave Search** dan **DuckDuckGo**.
 
@@ -41,6 +43,7 @@ Installer GUI mandiri 1 file (~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lok
 | :--- | :--- |
 | `Ctrl+T` / `Ctrl+W` | Tab baru / tutup tab |
 | `Ctrl+Shift+T` | Buka kembali tab tertutup |
+| `Ctrl+Shift+A` | Cari tab cepat (terbuka & baru ditutup) |
 | `Ctrl+Shift+N` | Tab privat (incognito) baru |
 | `Ctrl+Shift+B` | Tampilkan / sembunyikan bilah bookmark |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pindah tab berikutnya / sebelumnya |

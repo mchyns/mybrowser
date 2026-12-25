@@ -76,7 +76,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Interface, PCWSTR, PWSTR};
 
 const APP_NAME: &str = "MyBrowser";
-const APP_VERSION: &str = "0.6.0";
+const APP_VERSION: &str = "0.7.0";
 const APP_EXE_NAME: &str = "mybrowser.exe";
 const LOADER_DLL_NAME: &str = "WebView2Loader.dll";
 const ICON_NAME: &str = "mybrowser.ico";
@@ -158,14 +158,25 @@ fn run_windows() {
         return;
     }
 
-    let silent = args.iter().any(|a| a == "--silent");
+    let silent = args.iter().any(|a| a == "--silent" || a == "--silent-relaunch");
+    let relaunch = args.iter().any(|a| a == "--silent-relaunch");
     if silent {
         if detect_webview2_version().is_none() {
             std::process::exit(1);
         }
-        let install_dir = default_install_dir();
-        if install_to_dir(&install_dir, true, true, &exe_path, |_, _| {}).is_err() {
-            std::process::exit(1);
+        // Preserve custom install location when auto-updating an existing install.
+        let install_dir = reg_read_sz(HKEY_CURRENT_USER, UNINSTALL_REG_KEY, "InstallLocation")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
+            .unwrap_or_else(default_install_dir);
+        let res = install_to_dir(&install_dir, true, true, &exe_path, |_, _| {});
+        match res {
+            Ok(app_path) => {
+                if relaunch {
+                    let _ = Command::new(&app_path).current_dir(&install_dir).spawn();
+                }
+            }
+            Err(_) => std::process::exit(1),
         }
         return;
     }

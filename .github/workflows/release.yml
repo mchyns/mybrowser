@@ -37,7 +37,7 @@ jobs:
           cat <<'EOF' > release-notes.md
           ## MyBrowser untuk Windows (10/11)
 
-          Installer GUI mandiri 1 file (`mybrowser-setup.exe`, ~6,6 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi dan tema gelap/terang otomatis.
+          Installer GUI mandiri 1 file (`mybrowser-setup.exe`, ~6,8 MB) tanpa perlu Admin/UAC, dengan pilihan lokasi instalasi dan tema gelap/terang otomatis.
 
           ### Cara Install
           1. Unduh **`mybrowser-setup.exe`** pada bagian **Assets** di bawah.
@@ -45,11 +45,15 @@ jobs:
              - Jika muncul peringatan Windows SmartScreen (karena build lokal belum di-code-sign), pilih **More info -> Run anyway**.
              - Memerlukan **Microsoft Edge WebView2 Runtime** (otomatis dicek oleh installer).
 
-          ### Perubahan Utama di v0.6.0
-          - **Installer GUI modern**: menggantikan dialog standar dengan jendela setup branded (pemilih folder instalasi, opsi shortcut Desktop/Start Menu/buka setelah selesai, progress bar real-time, cek WebView2, serta uninstaller dinamis sesuai folder custom).
-          - **Multi-profil bersamaan**: membuka profil lain tidak lagi menutup jendela profil yang sedang aktif; duplikat profil yang sama tetap dicegah lewat mutex per-profil.
-          - **Transisi jendela mulus**: menghilangkan flash putih saat startup dan tutup jendela (`WM_ERASEBKGND` sesuai tema + reveal saat siap).
-          - **Fitur lengkap sejak v0.1.0**: Shields (`adblock-rust` + Brave/uBO/EasyList + YouTube scriptlets), ekstensi MV3 & Chrome Web Store, Tab Groups, Split View, drag tear-off/merge tanpa reload, Command Palette (`Ctrl+K`), Reader Mode (`Alt+R`), Screenshot (`Ctrl+Shift+S`), PiP, Workspaces, Password Vault (DPAPI), Download Save-As + notifikasi selesai, Print/PDF (`Ctrl+P`), Site Permissions, DNS Aman (termasuk OpenDNS), dan Translate (`Alt+T`).
+          ### Perubahan Utama di v0.7.0
+          - **Auto-Update 1-Klik**: langsung mengunduh rilis GitHub terbaru, menampilkan progres, memasang otomatis ke folder instalasi yang sama (`--silent-relaunch`), lalu membuka ulang MyBrowser.
+          - **Vertical Tabs**: toggle tab bar ke panel kiri (`216px`, bisa diciutkan jadi `48px` ikon saja) lengkap dengan drag reorder, grup tab, dan audio mute.
+          - **Tab Search Cepat (`Ctrl+Shift+A`)**: cari tab terbuka sekaligus tab yang baru ditutup.
+          - **Kontrol Media & Slider Volume per Tab (`0%–100%`)**: atur volume masing-masing tab (mis. YouTube vs Google Meet) langsung dari ikon nada di toolbar.
+          - **Zoom Tersimpan per Website**: menyimpan `Ctrl++`, `Ctrl+-`, `Ctrl+0` per domain dan bisa di-reset di `mybrowser://settings`.
+          - **Daftar Baca & Catatan Cepat**: ikon baru di sidebar kanan untuk simpan artikel baca nanti dan catatan lokal auto-save per profil.
+          - **Manajer Cookie per Situs**: lihat jumlah cookie asli per domain dari WebView2 dan hapus cookie satu situs saja.
+          - **Perbaikan bug**: auto-focus omnibox bersih saat buka browser/Tab Baru (tanpa membawa URL lama), perbaikan fokus keyboard saat Alt-Tab kembali dari aplikasi lain, fix race condition status unduhan selesai yang masih tertulis `Mengunduh`, pembersihan otomatis entri `.crx` gagal, dan menyembunyikan ekstensi bawaan Microsoft Edge (`Microsoft Clipboard Extension`, `Microsoft Edge PDF Viewer`).
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

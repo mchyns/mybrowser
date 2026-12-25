@@ -37,6 +37,8 @@ pub struct AppPaths {
     pub permissions_file: PathBuf,
     pub profiles_file: PathBuf,
     pub profiles_config_file: PathBuf,
+    pub reading_list_file: PathBuf,
+    pub notes_file: PathBuf,
     pub active_profile_id: String,
 }
 
@@ -104,6 +106,8 @@ impl AppPaths {
             permissions_file: root.join("permissions.json"),
             profiles_file: root.join("profiles.json"),
             profiles_config_file: root.join("profiles_config.json"),
+            reading_list_file: root.join("reading_list.json"),
+            notes_file: root.join("notes.txt"),
             active_profile_id: "default".to_string(),
             root,
             downloads_dir,
@@ -157,6 +161,9 @@ pub struct Settings {
     pub has_custom_wallpaper: bool,
     pub ask_download_location: bool,
     pub custom_search_engines: Vec<CustomSearchEngine>,
+    pub vertical_tabs: bool,
+    pub vertical_tabs_collapsed: bool,
+    pub site_zoom: HashMap<String, f64>,
 }
 
 pub fn default_custom_search_engines() -> Vec<CustomSearchEngine> {
@@ -206,6 +213,9 @@ impl Default for Settings {
             has_custom_wallpaper: false,
             ask_download_location: true,
             custom_search_engines: default_custom_search_engines(),
+            vertical_tabs: false,
+            vertical_tabs_collapsed: false,
+            site_zoom: HashMap::new(),
         }
     }
 }
@@ -359,6 +369,15 @@ impl Default for ProfilesConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadingItem {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    pub read: bool,
+    pub added_at: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AppStore {
     pub settings: Settings,
@@ -373,6 +392,8 @@ pub struct AppStore {
     pub permissions: HashMap<String, String>,
     pub profiles: Vec<crate::events::ProfileMeta>,
     pub profiles_config: ProfilesConfig,
+    pub reading_list: Vec<ReadingItem>,
+    pub notes_text: String,
 }
 
 impl AppStore {
@@ -409,11 +430,41 @@ impl AppStore {
                 },
             );
         }
+        let mut downloads: Vec<DownloadRecord> = load_json_or_default(&paths.downloads_file);
+        let orig_dl_len = downloads.len();
+        // Remove failed/canceled Chrome Web Store CRX intercepts left from earlier versions.
+        downloads.retain(|d| {
+            !(d.filename.to_ascii_lowercase().ends_with(".crx")
+                && d.status != DownloadStatus::Completed)
+        });
+        let mut dl_dirty = downloads.len() != orig_dl_len;
+        // Reconcile any download stuck in InProgress/Paused from a previous run.
+        for rec in &mut downloads {
+            if matches!(rec.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
+                let p = Path::new(&rec.path);
+                let disk_len = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                if p.is_file() && disk_len > 0 && (rec.total_bytes == 0 || disk_len >= rec.total_bytes) {
+                    rec.status = DownloadStatus::Completed;
+                    rec.bytes_received = disk_len;
+                    rec.total_bytes = rec.total_bytes.max(disk_len);
+                    rec.can_resume = false;
+                    rec.completed_at = Some(now_unix_secs());
+                } else {
+                    rec.status = DownloadStatus::Failed;
+                    rec.can_resume = false;
+                }
+                dl_dirty = true;
+            }
+        }
+        if dl_dirty {
+            let _ = save_json_atomic(&paths.downloads_file, &downloads);
+        }
+
         Self {
             settings: load_json_or_default(&paths.settings_file),
             bookmarks: load_json_or_default(&paths.bookmarks_file),
             history: load_json_or_default(&paths.history_file),
-            downloads: load_json_or_default(&paths.downloads_file),
+            downloads,
             session: load_json_or_default(&paths.session_file),
             favicons: load_json_or_default(&paths.favicons_file),
             extensions: load_json_or_default(&paths.extensions_file),
@@ -422,7 +473,31 @@ impl AppStore {
             permissions: load_json_or_default(&paths.permissions_file),
             profiles,
             profiles_config: load_json_or_default(&paths.profiles_config_file),
+            reading_list: load_json_or_default(&paths.reading_list_file),
+            notes_text: fs::read_to_string(&paths.notes_file).unwrap_or_default(),
         }
+    }
+
+    pub fn save_reading_list(&self, paths: &AppPaths) -> std::io::Result<()> {
+        save_json_atomic(&paths.reading_list_file, &self.reading_list)
+    }
+
+    pub fn next_reading_id(&self) -> u64 {
+        self.reading_list.iter().map(|r| r.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn save_notes(&self, paths: &AppPaths) -> std::io::Result<()> {
+        let tmp_path = paths
+            .notes_file
+            .with_file_name(format!(".notes.tmp.{}", std::process::id()));
+        if let Some(parent) = paths.notes_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut f = fs::File::create(&tmp_path)?;
+        f.write_all(self.notes_text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp_path, &paths.notes_file)
     }
 
     pub fn save_profiles_config(&self, paths: &AppPaths) -> std::io::Result<()> {
